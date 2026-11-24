@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Primer fotograma de ZapTV (ventana de arranque): degradado oscuro y la marca centrada, idéntica a la cortina de
+     carga del reproductor (Curtain) para que el paso sea continuo. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <!-- degradado con tramado (ruido de ±1 nivel) generado igual que DitherGradient: sin franjas en el OLED -->
+        <bitmap android:src="@drawable/bg_dither_strip" android:tileModeX="repeat" android:tileModeY="clamp" android:dither="true" />
+    </item>
+    <item android:gravity="center" android:width="72dp" android:height="72dp">
+        <shape android:shape="oval"><solid android:color="#FFFF7900" /></shape>
+    </item>
+    <item android:gravity="center" android:width="30dp" android:height="30dp">
+        <shape android:shape="rectangle"><solid android:color="#FFFFFFFF" /><corners android:radius="7dp" /></shape>
+    </item>
+</layer-list>

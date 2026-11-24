@@ -1,0 +1,515 @@
+package es.davidparamo.zaptv
+
+import android.content.Context
+import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import java.util.Calendar
+
+/**
+ * Guía de programación 0.8.9 (sustituye a la rejilla de 0.8.7; estilo de la guía de Últimos 7 días, a petición de David):
+ * cabecera con el canal (logo, número y nombre; se cambia con CH+/CH- o con IZQ./DER. sobre el canal), pastillas de día
+ * desde 7 días atrás hasta el último día con EPG pública, lista de programas del día a la izquierda y ficha a la derecha
+ * (imagen, título, horario, estado, sinopsis y, DEBAJO de la sinopsis, los botones de acción, como en la guía anterior).
+ *  - programa emitido: OK lo reproduce con Últimos 7 días (si Orange lo ofrece);
+ *  - en emisión: OK va al directo; "Desde el principio" en los botones;
+ *  - futuro: solo la ficha (y Grabar en los botones).
+ * Mientras llega la programación, la lista muestra filas esqueleto con pulso (antes la rejilla parecía colgada:
+ * construía todas las filas de todos los canales antes de pintarse).
+ * Cruceta: IZQ./DER. día, ARRIBA/ABAJO lista; ARRIBA desde el primer programa sube a los días y desde los días al canal;
+ * INFO/verde entra y sale de los botones; Atrás sale de los botones o cierra.
+ */
+class GuideView(
+    context: Context,
+    private val channels: List<Channel>,
+    start: Channel?,
+    private val actions: BannerActions?,
+    private val onPlay: (Channel, Program) -> Unit,
+    private val onLive: (Channel) -> Unit,
+    private val onInfo: (String) -> Unit,
+    private val onClose: () -> Unit,
+    private val onFavoritesChanged: () -> Unit = {},
+) : FrameLayout(context) {
+    private val c = context
+    private val ui = Handler(Looper.getMainLooper())
+    private val past = 7
+    private val offs = ArrayList<Int>() // índice de pastilla -> día relativo a hoy (-7..+N)
+    private val dayPills = ArrayList<Ui.Pill>()
+    private val dayRow = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false; clipToPadding = false; setPadding(c.dp(8), c.dp(12), c.dp(32), c.dp(12)) }
+    private var dayIdx = 0
+    private var chIdx = channels.indexOfFirst { it.id == start?.id }.coerceAtLeast(0)
+    private val channel get() = channels[chIdx]
+    private val cache = HashMap<String, List<EpgDetails.Detail>>()
+    private val list = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false; setPadding(c.dp(10), c.dp(22), c.dp(10), c.dp(16)) }
+    private val scroller = ScrollView(c).apply { isVerticalScrollBarEnabled = false; isSmoothScrollingEnabled = true; clipToPadding = false; clipChildren = true; overScrollMode = OVER_SCROLL_NEVER }
+    private val skeleton = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(c.dp(10), c.dp(22), c.dp(10), 0) }
+    private var pulse: android.animation.ValueAnimator? = null
+    private val empty = Ui.text(c, "", 16f, Ui.TEXT_DIM).apply { gravity = Gravity.CENTER }
+    // cabecera: canal (enfocable para cambiarlo con IZQ./DER.)
+    private val chBox = LinearLayout(c).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; clipChildren = false
+        isFocusable = true; isClickable = true; setPadding(c.dp(8), c.dp(6), c.dp(14), c.dp(6))
+    }
+    private val logoBox = FrameLayout(c)
+    private val chName = Ui.text(c, "", 24f, Ui.TEXT, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+    private val chHint = Ui.text(c, "", 12f, Ui.TEXT_DIM, true)
+    // ficha
+    private val dImage = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0x22FFFFFF) }
+    private val dTitle = Ui.text(c, "", 20f, Ui.TEXT, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+    private val dSub = Ui.text(c, "", 13f, Ui.TEXT_SOFT, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+    private val dMeta = Ui.text(c, "", 13f, Ui.TEXT_DIM).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+    private val dState = Ui.text(c, "", 13f, Ui.ACCENT, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+    private val dDesc = Ui.text(c, "", 14f, Ui.TEXT_SOFT).apply { maxLines = 3; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.15f) }
+    private val bFav = Ui.Pill(c, "", R.drawable.ic_star_outline).apply { contentDescription = "Favorito" }
+    private val bPip = Ui.Pill(c, "", R.drawable.ic_pip).apply { contentDescription = "PiP" }
+    private val bAudio = Ui.Pill(c, "", R.drawable.ic_audio).apply { contentDescription = "Audio" }
+    private val bSubs = Ui.Pill(c, "", R.drawable.ic_subs).apply { contentDescription = "Subtítulos" }
+    private val bMain = Ui.Pill(c, "Ver", R.drawable.ic_play)
+    private val bRestart = Ui.Pill(c, "", R.drawable.ic_restart).apply { contentDescription = "Desde el principio" }
+    private val bRecord = Ui.Pill(c, "", R.drawable.ic_record).apply { contentDescription = "Grabar" }
+    private val buttons = listOf(bFav, bPip, bAudio, bSubs, bMain, bRestart, bRecord)
+    private var inButtons = false
+    private val rows = ArrayList<Row>()
+    private var token = 0
+    private var imgToken = 0
+    private var lastSelAt = 0L
+    private var lastRow: Row? = null
+    private var sel: Row? = null
+    private var quiet = false
+    private val pendingImg = Runnable { loadImage() }
+    private val pendingDay = Runnable { loadDay(focusList = false) }
+    private var chFocusList = false
+    private val pendingCh = Runnable { loadDay(focusList = chFocusList) }
+
+    private enum class Kind { PAST, AIRING, FUTURE }
+
+    private inner class Row(val d: EpgDetails.Detail, val kind: Kind, val ok: Boolean) : LinearLayout(c) {
+        val time = Ui.text(c, Ui.hm(d.start), 16f, Ui.TEXT, true)
+        val title = Ui.text(c, EpgStore.clean(d.title), 16f, Ui.TEXT, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+        val sub = Ui.text(c, subtitle(d), 12f, Ui.TEXT_DIM).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+        val rt = Ui.text(c, when { kind == Kind.AIRING -> "En emisión"; kind == Kind.PAST && !ok -> "No disponible"; else -> CatchupStore.minutes(d.end - d.start) },
+            13f, if (kind == Kind.AIRING) Ui.ACCENT else Ui.TEXT_DIM, kind == Kind.AIRING)
+        private val idle = Ui.rounded(0x14FFFFFF, c.dpf(14f))
+        private val on = Ui.rounded(Color.WHITE, c.dpf(14f))
+        init {
+            orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(c.dp(16), 0, c.dp(16), 0)
+            background = idle
+            isFocusable = true; isClickable = true
+            alpha = if (kind == Kind.PAST && !ok) 0.5f else 1f
+            Ui.shadow(this)
+            addView(time, LayoutParams(c.dp(64), LayoutParams.WRAP_CONTENT))
+            val col = LinearLayout(c).apply { orientation = VERTICAL; addView(title); if (sub.text.isNotEmpty()) addView(sub, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(2) }) }
+            addView(col, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            addView(rt, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { leftMargin = c.dp(12) })
+            setOnClickListener { Ui.press(this); pick(this) }
+            setOnFocusChangeListener { v, f ->
+                background = if (f) on else idle
+                val tc = if (f) Color.BLACK else Ui.TEXT
+                time.setTextColor(tc); title.setTextColor(tc)
+                sub.setTextColor(if (f) 0xFF3A3D4A.toInt() else Ui.TEXT_DIM)
+                rt.setTextColor(if (kind == Kind.AIRING) Ui.ACCENT else if (f) 0xFF3A3D4A.toInt() else Ui.TEXT_DIM)
+                v.animate().cancel()
+                v.animate().scaleX(if (f) 1.02f else 1f).scaleY(if (f) 1.02f else 1f).translationZ(if (f) c.dpf(8f) else 0f)
+                    .setStartDelay(0).setDuration(if (f) 160 else 120).setInterpolator(Ui.FOSI).start()
+                if (f) { lastRow = this; select(this) }
+            }
+        }
+    }
+
+    private fun subtitle(d: EpgDetails.Detail): String {
+        val m = Regex("\\s+-\\s+T(\\d+),\\s*E(\\d+):?\\s*(.*)$").find(d.title) ?: return ""
+        val ep = m.groupValues[3].trim()
+        val se = "T${m.groupValues[1]} E${m.groupValues[2]}"
+        return if (ep.isBlank() || ep.equals(EpgStore.clean(d.title), true)) se else "$se · $ep"
+    }
+
+    init {
+        setBackgroundColor(0xFF080A10.toInt()) // 0.8.9b: opaco (no asoma nada por detrás)
+        isFocusable = false
+        val col = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(c.dp(48), c.dp(24), c.dp(48), c.dp(16)); clipChildren = false; clipToPadding = false }
+        // cabecera
+        chBox.background = Ui.rounded(0x00000000, c.dpf(14f))
+        chBox.addView(logoBox, LinearLayout.LayoutParams(c.dp(88), c.dp(50)))
+        chBox.addView(LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(Ui.text(c, "Guía", 13f, Ui.TEXT_DIM, true))
+            addView(chName, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(2) })
+            addView(chHint, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(2) })
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = c.dp(14) })
+        chBox.setOnFocusChangeListener { _, f ->
+            chBox.background = Ui.rounded(if (f) 0x26FFFFFF else 0x00000000, c.dpf(14f))
+            chHint.text = if (f) "◀ ▶ cambiar de canal" else "CH + / − cambiar de canal"
+        }
+        chHint.text = "CH + / − cambiar de canal"
+        val head = LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; clipChildren = false
+            addView(chBox, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = -c.dp(8) })
+            addView(Ui.text(c, "OK ver · Izq./der. día · INFO acciones · Atrás cerrar", 13f, Ui.TEXT_DIM))
+        }
+        val header = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false
+            setBackgroundColor(0xFF080A10.toInt()); translationZ = c.dpf(6f)
+        }
+        header.addView(head)
+        // 0.8.11 (David): sin degradado; 12 dp de aire arriba y abajo dentro de la fila (foco 1,06 y sombra sin recorte
+        // vertical), compensados con márgenes negativos
+        val dayScroll = android.widget.HorizontalScrollView(c).apply {
+            isHorizontalScrollBarEnabled = false; overScrollMode = OVER_SCROLL_NEVER; clipToPadding = true; isSmoothScrollingEnabled = true
+            isHorizontalFadingEdgeEnabled = false; addView(dayRow)
+        }
+        header.addView(dayScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(4) - c.dp(4); bottomMargin = -c.dp(4); leftMargin = -c.dp(8) })
+        col.addView(header, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        // cuerpo: lista + ficha
+        scroller.addView(list)
+        // 0.8.9b: la caja de la lista recorta (antes las filas desplazadas se pintaban por encima de la cabecera, en la franja superior)
+        val listBox = FrameLayout(c).apply { clipChildren = true; clipToPadding = true }
+        listBox.addView(scroller, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        listBox.addView(skeleton, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        listBox.addView(empty, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        listBox.addView(View(c).apply {
+            // fundido de 28 dp con curva suave (varios pasos) y tramado: sin franjas ni corte a media fila
+            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0xFF080A10.toInt(), 0xF0080A10.toInt(), 0xC8080A10.toInt(), 0x8C080A10.toInt(), 0x48080A10, 0x18080A10, 0x00080A10)).apply { setDither(true) }
+        }, LayoutParams(LayoutParams.MATCH_PARENT, c.dp(28), Gravity.TOP))
+        for (i in 0 until 7) skeleton.addView(View(c).apply { background = Ui.rounded(0x1AFFFFFF, c.dpf(14f)) },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, c.dp(56)).apply { topMargin = c.dp(6) })
+        Ui.clipRound(dImage, 12f)
+        // ficha: la foto es más pequeña que en Últimos 7 días (256×144 en vez de 400×225) para que los botones quepan
+        // debajo de la sinopsis, como en la guía anterior
+        val btns = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false; clipToPadding = false; setPadding(c.dp(4), c.dp(4), c.dp(4), c.dp(4)) }
+        buttons.forEachIndexed { i, b ->
+            b.isFocusable = false
+            if (b === bMain) btns.addView(b, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, c.dp(32)).apply { leftMargin = c.dp(6) })
+            else { b.setPadding(0, 0, 0, 0); btns.addView(b, LinearLayout.LayoutParams(c.dp(40), c.dp(32)).apply { if (i > 0) leftMargin = c.dp(6) }) }
+        }
+        val detail = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false
+            addView(dImage, LinearLayout.LayoutParams(c.dp(256), c.dp(144)))
+            addView(dTitle, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(12) })
+            addView(dSub, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(3) })
+            addView(dMeta, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(6) })
+            addView(dState, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(3) })
+            addView(dDesc, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(8) })
+            addView(btns, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(8); leftMargin = -c.dp(4) })
+        }
+        val body = LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL; clipChildren = false
+            addView(listBox, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply { leftMargin = -c.dp(10) })
+            addView(detail, LinearLayout.LayoutParams(c.dp(380), LinearLayout.LayoutParams.MATCH_PARENT).apply { leftMargin = c.dp(28) })
+        }
+        col.addView(body, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = c.dp(6) })
+        addView(col, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        // botones
+        bMain.onPress { sel?.let { pick(it) } }
+        bPip.onPress { actions?.pip(channel) }
+        bAudio.onPress { actions?.audio(channel) }
+        bSubs.onPress { actions?.subtitles(channel) }
+        bFav.onPress {
+            val v = ChannelStore.toggleFavorite(c, channel.id)
+            bFav.setIconRes(if (v) R.drawable.ic_star_filled else R.drawable.ic_star_outline)
+            onFavoritesChanged()
+        }
+        bRestart.onPress { sel?.let { actions?.restart(channel, CatchupStore.toProgram(it.d)) } }
+        bRecord.onPress { sel?.let { actions?.record(channel, CatchupStore.toProgram(it.d)) } }
+        if (actions == null) listOf(bPip, bAudio, bSubs, bRestart, bRecord).forEach { it.visibility = GONE }
+        // días: 7 atrás + hoy + lo que haya de EPG (de entrada, lo que cubre epg.json; luego lo que publique Orange)
+        val epgEnd = EpgStore.programs(c, channel.id).maxOfOrNull { it.startMs } ?: 0L
+        var fwd = 1
+        while (fwd < 7 && epgEnd >= CatchupStore.dayStart(-(fwd + 1))) fwd++
+        setDays(fwd)
+        dayIdx = past
+        bindChannel()
+        clearDetail()
+        EpgDetails.lastDay(c) { n -> if (n > offs.last()) setDays(n) }
+    }
+
+    private fun setDays(fwd: Int) {
+        val from = offs.size
+        for (o in (if (offs.isEmpty()) -past else offs.last() + 1)..fwd) offs += o
+        for (i in from until offs.size) {
+            val p = Ui.Pill(c, CatchupStore.dayLabelOff(offs[i]))
+            p.onPress { focusList() }
+            val prev = p.onFocusChangeListener
+            p.setOnFocusChangeListener { v, f -> prev?.onFocusChange(v, f); if (f && !quiet && i != dayIdx) { dayIdx = i; markDay(); ui.removeCallbacks(pendingDay); ui.postDelayed(pendingDay, 220) } }
+            dayPills += p
+            dayRow.addView(p, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, c.dp(36)).apply { if (i > 0) leftMargin = c.dp(10) })
+        }
+        markDay()
+    }
+
+    private fun markDay() { dayPills.forEachIndexed { i, p -> p.setActive(0, if (i == dayIdx) "" else null) } }
+
+    private fun bindChannel() {
+        val ch = channel
+        logoBox.removeAllViews()
+        val logo = ChannelCard(c, ch, showNumber = false, radiusDp = 10f).apply { isFocusable = false; alpha = 1f; onFocusChangeListener = null }
+        logo.load()
+        logoBox.addView(logo, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        chName.text = (ch.lcn?.let { "$it · " } ?: "") + ch.name
+        bFav.setIconRes(if (ChannelStore.isFavorite(c, ch.id)) R.drawable.ic_star_filled else R.drawable.ic_star_outline)
+        bPip.enabledAction = actions != null && actions.canPip(ch)
+        bAudio.enabledAction = ch.usable; bSubs.enabledAction = ch.usable
+        ActiveStates.apply(actions, ch, bPip, bAudio, bSubs)
+        if (!inButtons) buttons.forEach { it.isFocusable = false }
+    }
+
+    fun refreshStates() { ActiveStates.apply(actions, channel, bPip, bAudio, bSubs) }
+
+    /** Abre en hoy, con el foco en el programa en emisión. */
+    fun start() {
+        dayPills[dayIdx].requestFocus()
+        Ui.afterLayout(dayRow) { scrollPillIntoView(dayIdx) }
+        loadDay(focusList = true)
+    }
+
+    private fun scrollPillIntoView(i: Int) {
+        val p = dayPills.getOrNull(i) ?: return
+        val hs = dayRow.parent as? android.widget.HorizontalScrollView ?: return
+        val x = (p.left - (hs.width - p.width) / 2).coerceAtLeast(0)
+        hs.smoothScrollTo(x, 0)
+    }
+
+    private fun key(off: Int) = "${channel.id}|$off"
+
+    private fun loadDay(focusList: Boolean) {
+        val t = ++token
+        val off = offs[dayIdx]
+        val ch = channel
+        cache[key(off)]?.let { show(it, focusList); return }
+        clearRows()
+        clearDetail()
+        showSkeleton(true)
+        EpgDetails.day(c, ch.id, CatchupStore.dayStart(-off)) { res ->
+            val l = res ?: fallback(ch, off)
+            if (l != null) cache["${ch.id}|$off"] = l
+            if (t != token) return@day
+            showSkeleton(false)
+            if (l == null) { empty.text = "No se pudo cargar la programación de ese día"; empty.visibility = VISIBLE; return@day }
+            Log.i("ZapTV-Guia", "canal ${ch.id} día ${off}: ${l.size} programas${if (res == null) " (epg.json)" else ""}")
+            show(l, focusList || findFocus() is Row || findFocus() == null)
+            prefetch(ch, off - 1); prefetch(ch, off + 1)
+        }
+    }
+
+    /** Sin EPG pública: lo que haya de ese día en epg.json (hoy y mañana). */
+    private fun fallback(ch: Channel, off: Int): List<EpgDetails.Detail>? {
+        val a = CatchupStore.dayStart(-off); val b = CatchupStore.dayStart(-off - 1)
+        val l = EpgStore.programs(c, ch.id).filter { it.startMs in a until b }
+        return if (l.isEmpty()) null else l.map { EpgDetails.Detail(it.startMs, it.endMs, it.title, it.desc, it.pid, it.image) }
+    }
+
+    private fun prefetch(ch: Channel, off: Int) {
+        if (off !in offs.first()..offs.last() || cache.containsKey("${ch.id}|$off")) return
+        EpgDetails.day(c, ch.id, CatchupStore.dayStart(-off)) { r -> if (r != null) cache["${ch.id}|$off"] = r }
+    }
+
+    private fun showSkeleton(on: Boolean) {
+        pulse?.cancel(); pulse = null
+        if (on) {
+            empty.visibility = GONE
+            skeleton.visibility = VISIBLE
+            pulse = android.animation.ValueAnimator.ofFloat(0.35f, 0.9f).apply {
+                duration = 650; repeatMode = android.animation.ValueAnimator.REVERSE; repeatCount = android.animation.ValueAnimator.INFINITE
+                addUpdateListener { v -> val a = v.animatedValue as Float; for (i in 0 until skeleton.childCount) skeleton.getChildAt(i).alpha = (a - i * 0.04f).coerceAtLeast(0.2f) }
+                start()
+            }
+        } else skeleton.visibility = GONE
+    }
+
+    private fun show(l: List<EpgDetails.Detail>, focusList: Boolean) {
+        showSkeleton(false)
+        clearRows()
+        val now = System.currentTimeMillis()
+        for (d in l) {
+            val kind = when { d.end <= now -> Kind.PAST; d.start <= now -> Kind.AIRING; else -> Kind.FUTURE }
+            val r = Row(d, kind, kind == Kind.PAST && CatchupStore.available(c, channel, d, now))
+            rows += r
+            list.addView(r, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, c.dp(56)).apply { topMargin = c.dp(6) })
+        }
+        empty.visibility = if (rows.isEmpty()) VISIBLE else GONE
+        if (rows.isEmpty()) { empty.text = "No hay programación este día"; clearDetail() }
+        val off = offs[dayIdx]
+        val target = when {
+            off == 0 -> rows.firstOrNull { it.kind == Kind.AIRING } ?: rows.lastOrNull { it.d.start <= now } ?: rows.firstOrNull()
+            else -> {
+                val cal = Calendar.getInstance(); val tod = (cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)) * 60_000L
+                val at = CatchupStore.dayStart(-off) + tod
+                rows.lastOrNull { it.d.start <= at } ?: rows.firstOrNull()
+            }
+        }
+        if (focusList && target != null) {
+            target.requestFocus()
+            Ui.afterLayout(scroller) { scroller.scrollTo(0, (target.top - scroller.height / 2 + target.height / 2).coerceAtLeast(0)); if (!target.isFocused && focusList && !inButtons) target.requestFocus() }
+        } else if (target != null) {
+            lastRow = target; select(target)
+            Ui.afterLayout(scroller) { scroller.scrollTo(0, (target.top - scroller.height / 2 + target.height / 2).coerceAtLeast(0)) }
+        }
+        Ui.afterLayout(list) {
+            val top = scroller.scrollY; val bottom = top + scroller.height
+            Ui.stagger(rows.filter { it.bottom > top && it.top < bottom }.take(10), dxDp = 0f, dyDp = 10f, stepMs = 22, ms = 160)
+        }
+    }
+
+    private fun clearRows() {
+        quiet = true
+        try {
+            if (findFocus() is Row) dayPills[dayIdx].requestFocus()
+            rows.clear(); list.removeAllViews(); lastRow = null; sel = null
+        } finally { quiet = false }
+    }
+
+    private fun clearDetail() {
+        dImage.setImageDrawable(null)
+        dTitle.text = ""; dSub.text = ""; dMeta.text = ""; dState.text = ""; dDesc.text = ""
+        bMain.visibility = GONE; bRestart.enabledAction = false; bRecord.enabledAction = false
+        if (!inButtons) buttons.forEach { it.isFocusable = false }
+    }
+
+    private fun select(r: Row) {
+        sel = r
+        val d = r.d
+        dTitle.text = EpgStore.clean(d.title)
+        dSub.text = subtitle(d); dSub.visibility = if (dSub.text.isEmpty()) GONE else VISIBLE
+        dMeta.text = "${CatchupStore.dayLong(d.start)}  ·  ${Ui.hm(d.start)} – ${Ui.hm(d.end)}  ·  ${CatchupStore.minutes(d.end - d.start)}"
+        val until = d.start + CatchupStore.WINDOW_MS
+        dState.text = when (r.kind) {
+            Kind.AIRING -> "En emisión · OK para verlo en directo"
+            Kind.FUTURE -> "Se emite ${CatchupStore.untilLabel(d.start)} a las ${Ui.hm(d.start)}"
+            Kind.PAST -> when {
+                r.ok -> "Disponible en Últimos 7 días hasta ${CatchupStore.untilLabel(until)} a las ${Ui.hm(until)}"
+                !OrangeAccount.configured(c) -> "Para verlo, inicia sesión de Orange TV en Ajustes"
+                d.pid == null -> "Orange no da el id de este programa: no se puede reproducir"
+                d.flags == 0 -> "Orange no ofrece este programa en Últimos 7 días"
+                CatchupStore.state(c, channel) == CatchupStore.State.NO -> "Este canal no tiene Últimos 7 días"
+                else -> "No disponible en Últimos 7 días"
+            }
+        }
+        dState.setTextColor(if (r.kind == Kind.AIRING || r.ok) Ui.ACCENT else Ui.TEXT_DIM)
+        dDesc.text = d.desc ?: ""
+        // botones según el programa
+        val p = CatchupStore.toProgram(d)
+        val act = actions
+        when (r.kind) {
+            Kind.PAST -> { bMain.text = "Ver"; bMain.visibility = VISIBLE; bMain.enabledAction = r.ok }
+            Kind.AIRING -> { bMain.text = "Directo"; bMain.visibility = VISIBLE; bMain.enabledAction = true }
+            Kind.FUTURE -> bMain.visibility = GONE
+        }
+        bRestart.visibility = if (act != null && r.kind == Kind.AIRING) VISIBLE else GONE
+        bRestart.enabledAction = act != null && r.kind == Kind.AIRING && act.canRestart(channel, p)
+        bRecord.visibility = if (act != null && r.kind != Kind.PAST) VISIBLE else GONE
+        bRecord.enabledAction = act != null && r.kind != Kind.PAST && OrangeAccount.configured(c)
+        if (!inButtons) buttons.forEach { it.isFocusable = false }
+        val t = android.os.SystemClock.uptimeMillis()
+        val parts = listOf(dTitle, dSub, dMeta, dState, dDesc)
+        if (t - lastSelAt > 140) Ui.stagger(parts, dxDp = 8f, dyDp = 0f, stepMs = 20, ms = 140) else Ui.settle(parts)
+        lastSelAt = t
+        ui.removeCallbacks(pendingImg); ui.postDelayed(pendingImg, 90)
+    }
+
+    private fun loadImage() {
+        val d = sel?.d ?: return
+        val t = ++imgToken
+        dImage.setImageDrawable(null)
+        val url = d.image?.let { Ui.programImage(c, it) } ?: ChannelStore.resolveImage(c, channel.logo)
+        ImageCache.get(c, url, 1280) { b -> if (t == imgToken && b != null) { dImage.setImageBitmap(b); dImage.alpha = 0f; dImage.animate().alpha(1f).setDuration(140).start() } }
+    }
+
+    private fun pick(r: Row) {
+        when (r.kind) {
+            Kind.PAST -> if (r.ok) onPlay(channel, CatchupStore.toProgram(r.d)) else onInfo(dState.text.toString())
+            Kind.AIRING -> onLive(channel)
+            Kind.FUTURE -> onInfo("Aún no se ha emitido · INFO para grabar")
+        }
+    }
+
+    private fun focusList() { (lastRow ?: rows.firstOrNull { it.kind == Kind.AIRING } ?: rows.lastOrNull())?.requestFocus() }
+
+    private fun stepDay(dir: Int, fromList: Boolean) {
+        val n = (dayIdx + dir).coerceIn(0, dayPills.size - 1)
+        if (n == dayIdx) return
+        scrollPillIntoView(n)
+        if (fromList) { dayIdx = n; markDay(); ui.removeCallbacks(pendingDay); loadDay(focusList = true) }
+        else dayPills[n].requestFocus()
+    }
+
+    private fun stepChannel(dir: Int) {
+        if (channels.size < 2) return
+        chFocusList = findFocus() is Row
+        chIdx = (chIdx + dir + channels.size) % channels.size
+        bindChannel()
+        token++ // descarta la carga en curso del canal anterior
+        clearRows(); clearDetail(); showSkeleton(true)
+        ui.removeCallbacks(pendingCh)
+        ui.postDelayed(pendingCh, 250)
+    }
+
+    private fun enterButtons() {
+        if (sel == null) return
+        inButtons = true
+        buttons.forEach { it.isFocusable = it.enabledAction && it.visibility == VISIBLE }
+        (buttons.firstOrNull { it === bMain && it.isFocusable } ?: buttons.firstOrNull { it.isFocusable })?.requestFocus()
+    }
+
+    private fun leaveButtons() {
+        inButtons = false
+        buttons.forEach { it.isFocusable = false }
+        (lastRow ?: dayPills[dayIdx]).requestFocus()
+    }
+
+    private var guideDown = false
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val k = event.keyCode
+        val down = event.action == KeyEvent.ACTION_DOWN
+        if (k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_ESCAPE) { if (!down) { if (inButtons) leaveButtons() else onClose() }; return true }
+        // 0.8.10: solo cierra el ARRIBA de una pulsación que empezó aquí (el de la pulsación que abrió la guía la cerraba)
+        if (k == KeyEvent.KEYCODE_GUIDE || k == KeyEvent.KEYCODE_PROG_RED) { if (down) { if (event.repeatCount == 0) guideDown = true } else if (guideDown) { guideDown = false; onClose() }; return true }
+        if (k == KeyEvent.KEYCODE_INFO || k == KeyEvent.KEYCODE_PROG_GREEN) { if (!down) { if (inButtons) leaveButtons() else enterButtons() }; return true }
+        if (k == KeyEvent.KEYCODE_CHANNEL_UP || k == KeyEvent.KEYCODE_PAGE_UP || k == KeyEvent.KEYCODE_CHANNEL_DOWN || k == KeyEvent.KEYCODE_PAGE_DOWN) {
+            if (down) { if (inButtons) leaveButtons(); stepChannel(if (k == KeyEvent.KEYCODE_CHANNEL_UP || k == KeyEvent.KEYCODE_PAGE_UP) 1 else -1) }
+            return true
+        }
+        val f = findFocus()
+        if (inButtons) {
+            when (k) {
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    val nx = f?.let { android.view.FocusFinder.getInstance().findNextFocus(this, it, if (k == KeyEvent.KEYCODE_DPAD_LEFT) View.FOCUS_LEFT else View.FOCUS_RIGHT) }
+                    if (nx == null || nx !in buttons) return true
+                }
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> { if (!down) leaveButtons(); return true }
+            }
+            return super.dispatchKeyEvent(event)
+        }
+        val inPills = f is Ui.Pill && f in dayPills
+        val inRow = f is Row
+        val inCh = f === chBox
+        when (k) {
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                val dir = if (k == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1
+                if (down) { if (inCh) stepChannel(dir) else if (inPills || inRow || f == null) stepDay(dir, fromList = inRow) }
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                if (inCh) { if (down) dayPills[dayIdx].requestFocus(); return true }
+                if (inPills || f == null) { if (down && rows.isNotEmpty()) focusList(); return true }
+            }
+            KeyEvent.KEYCODE_DPAD_UP -> {
+                if (inCh) return true
+                if (inPills) { if (down) chBox.requestFocus(); return true }
+                if (inRow && rows.firstOrNull() === f) { if (down) dayPills[dayIdx].requestFocus(); return true }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    fun release() { ui.removeCallbacksAndMessages(null); token++; pulse?.cancel() }
+}

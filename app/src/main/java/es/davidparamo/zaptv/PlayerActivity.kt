@@ -1,0 +1,1621 @@
+package es.davidparamo.zaptv
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Color
+import android.media.tv.TvContentRating
+import android.media.tv.TvContract
+import android.media.tv.TvInputInfo
+import android.media.tv.TvInputManager
+import android.media.tv.TvTrackInfo
+import android.media.tv.TvView
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.TextView
+import java.util.Locale
+
+/**
+ * Reproductor propio de ZapTV, al estilo de Live Channels de Google: TvView a pantalla completa contra el input TIF del
+ * decodificador (IPTV), ExoPlayer + Widevine propio para OTT, cortina de carga propia, banner, miniguía, rejilla,
+ * opciones, timeshift con las teclas multimedia y PiP OTT. No usa sesión ni credenciales del decodificador.
+ *
+ * Mapa de teclas (mando Orange Infinity: flechas, OK, Atrás, Inicio, CH±, números y multimedia):
+ *   directo:  OK = miniguía · OK largo = opciones · ARRIBA = banner · ABAJO/IZQ./DER. = banner con foco en sus botones
+ *             PLAY/PAUSA = pausa · AVANCE/RETROCESO (y STEP) = ±10 s (mantenido ±30 s) · SKIP/NEXT/PREV = ±60 s
+ *             CH+/CH- y números = cambiar canal · Atrás = cierra la capa abierta (PiP, aviso, banner); NUNCA sale
+ *   PiP en modo control: flechas = esquina · OK = intercambiar · Atrás = cerrar
+ *   Solo Inicio (HOME) sale de ZapTV.
+ */
+@androidx.media3.common.util.UnstableApi
+class PlayerActivity : Activity(), OttPlayer.Listener {
+    private val ui = Handler(Looper.getMainLooper())
+    private lateinit var root: FrameLayout
+    private lateinit var tv: TvView
+    private lateinit var ottSurface: android.view.SurfaceView
+    private var ottP: OttPlayer? = null
+    /** OTT: se crea al primer uso (no en onCreate: arranque más rápido). */
+    private val ott: OttPlayer get() = ottP ?: OttPlayer(this, ottSurface, this).also { ottP = it }
+    private var ottMode = false
+    private var inputId: String? = null
+    private var channels: List<Channel> = emptyList()
+    private var idx = 0
+    private var ready = false
+    private var pendingGrid = false
+    private var started = false
+    private var t0 = 0L
+    private var perfVideoLogged = false
+
+    private lateinit var banner: BannerView
+    private lateinit var status: StatusPill
+    private lateinit var clock: ClockPill
+    private lateinit var clockBox: FrameLayout
+    private lateinit var curtain: Curtain
+    private lateinit var seekOsd: SeekOsd
+    private lateinit var hint: HintPill
+    private lateinit var subs: TextView
+    private var panel: View? = null
+    private var homeBar: ZapBarView? = null
+    private var homeSig = ""
+    private var miniGuide: ZapGuideView? = null
+    private var guidePick: (Channel) -> Unit = {}
+    private var pendingRestart: Pair<String, Long>? = null
+    /** Programa de Últimos 7 días en reproducción (fuente catchup de Orange); null = directo o diferido normal. */
+    private var u7d: Program? = null
+    private var u7dSeekPending = false
+    /** Audio/subtítulos pedidos desde la ficha de OTRO canal: se abre el selector cuando ese canal tenga imagen. */
+    private var pendingPicker: Pair<String, Int>? = null
+    /** Tras intercambiar, el antiguo principal pasa al PiP cuando el nuevo principal tenga imagen. */
+    private var pendingPip: String? = null
+    private var capture = false
+    /** IPTV con reason 9 (CAS sin derechos) repetido: el canal se reproduce por su emisión OTT de forma transparente. */
+    private var casOtt = false
+    private var casRetries = 0
+    /** Pista de audio por defecto del canal actual (la elegida al sintonizar): el botón de audio se marca si cambia. */
+    private var defaultAudio: String? = null
+    private var lastOttZap = 0L
+
+    // PiP: siempre OTT (ExoPlayer sin tunneling, silenciado, pista ≤ 540p, decodificador seguro si hay DRM)
+    private var pip: PipWindow? = null
+    private var pipPlayer: OttPlayer? = null
+    private var pipChannel: Channel? = null
+    private var pipReady = false
+    private var audioOnPip = false
+    private val pipWatch = Runnable {
+        if (pip != null && !pipReady) {
+            if (pipPlayer?.retryNonSecure() == true) ui.postDelayed(pipWatch2, 9_000)
+            else failPip("Este canal no admite PiP (sin imagen)")
+        }
+    }
+    private val pipWatch2 = Runnable { if (pip != null && !pipReady) failPip("Este canal no admite PiP (sin imagen)") }
+    private val pipCtlEnd = Runnable { setPipControl(false) }
+
+    private var tsAvailable = false
+    /** Posiciones de timeshift del TvView SIEMPRE en hora de reloj (ms) para el resto del código. */
+    private var tsStart = 0L
+    private var tsCurrent = 0L
+    /**
+     * El input de Sagemcom NO da hora de reloj (como dice la API de TIF) sino ms relativos al inicio de su búfer:
+     * start = 0 y current = 5824, 14960… En la 0.8.4 se mezclaban con System.currentTimeMillis(): el retroceso veía
+     * "inicio de ventana" al primer paso y paraba a los 250 ms, y los saltos iban fuera de rango. Se detecta la base
+     * (valor < 2001-09-09 en ms) y se convierte con relBase = hora de reloj del punto 0 (mínimo de now − current,
+     * que es cuando se está en directo).
+     */
+    private var tsStartRaw = 0L
+    private var tsCurrentRaw = 0L
+    private var tsRelative = false
+    private var relBase = Long.MAX_VALUE
+
+    private fun normalizeTs() {
+        val now = System.currentTimeMillis()
+        tsRelative = tsCurrentRaw in 1 until 1_000_000_000_000L || (tsStartRaw in 0 until 1_000_000_000_000L && tsCurrentRaw in 1 until 1_000_000_000_000L)
+        if (tsRelative) {
+            if (tsCurrentRaw > 0 && trick == 0 && !paused) relBase = minOf(relBase, now - tsCurrentRaw)
+            if (relBase == Long.MAX_VALUE) return
+            tsStart = tsStartRaw + relBase
+            if (trick == 0) tsCurrent = tsCurrentRaw + relBase
+        } else {
+            tsStart = tsStartRaw
+            if (trick == 0) tsCurrent = tsCurrentRaw
+        }
+    }
+
+    /** Salto del TvView a la hora de reloj [wallMs], en la base que use el input. */
+    private fun tsSeek(wallMs: Long) {
+        val v = if (tsRelative && relBase != Long.MAX_VALUE) (wallMs - relBase).coerceAtLeast(tsStartRaw) else wallMs
+        try { tv.timeShiftSeekTo(v) } catch (e: Exception) { Log.w(KEY, "timeShiftSeekTo: ${e.message}") }
+    }
+    private var paused = false
+    private var failedOnce = false
+    private var videoOk = false
+    private var denied = false
+    /** IPTV: sin imagen 9 s tras el tune, o atascada en TUNING/BUFFERING 9 s después de haberla tenido (congelada):
+     *  1 re-tune; si sigue, OTT del mismo canal (si hay cuenta) o aviso. TvView no da contador de fotogramas. */
+    private var tvStallRetries = 0
+    private val tvStall = Runnable {
+        val ch = channels.getOrNull(idx)
+        if (ch != null && !ottMode && !denied && !tvVideoNow && trick == 0 && !paused) {
+            if (tvStallRetries < 1) {
+                tvStallRetries++
+                Log.w("ZapTV", "IPTV ${ch.id} ${ch.name}: sin imagen ${TV_STALL_MS} ms; re-tune")
+                retune(ch); armTvStall()
+            } else if (OrangeAccount.configured(this)) {
+                Log.w("ZapTV", "IPTV ${ch.id} ${ch.name}: sigue sin imagen; paso a OTT")
+                casOtt = true; ottRetries = 1; playOtt(ch)
+            } else curtain.message("Sin imagen en ${ch.name}")
+        }
+    }
+    private var tvVideoNow = false
+    private fun armTvStall() { ui.removeCallbacks(tvStall); ui.postDelayed(tvStall, TV_STALL_MS) }
+
+    private val watchdog = Runnable {
+        if (!videoOk && !denied) channels.getOrNull(idx)?.let { delegateToOrange(it, "sin vídeo en 10 s") }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        t0 = SystemClock.uptimeMillis()
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+        // Ventana translúcida como en la 0.7.0 (plano de vídeo hardware + tunneling): nada opaco en la ventana; la carga
+        // la tapa una VISTA (Curtain) que desaparece en el primer fotograma.
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        // RGBA_8888 explícito (con alfa: la ventana sigue siendo translúcida sobre el plano de vídeo) y degradados con tramado
+        window.setFormat(android.graphics.PixelFormat.RGBA_8888)
+        root = FrameLayout(this).apply { clipChildren = false }
+        tv = TvView(this)
+        root.addView(tv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        capture = intent.getBooleanExtra("capture", false) // diagnóstico: superficies no seguras para poder hacer screencap
+        ottSurface = android.view.SurfaceView(this).apply { setSecure(!capture); visibility = View.GONE }
+        root.addView(ottSurface, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        subs = Ui.text(this, "", 22f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER; setPadding(dp(14), dp(6), dp(14), dp(6)); maxWidth = dp(760)
+            background = Ui.rounded(0x99000000.toInt(), dpf(8f)); setShadowLayer(dpf(2f), 0f, dpf(1f), Color.BLACK); visibility = View.GONE
+        }
+        root.addView(subs, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(56) })
+        curtain = Curtain(this)
+        root.addView(curtain, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        banner = BannerView(this, bannerActions)
+        banner.catchupProgress = { if (u7d != null) position().second else null }
+        banner.catchupPos = {
+            val o = ottP; val p = u7d
+            if (o == null || p == null || !ottMode) null else {
+                val (lo, hi) = catchupBounds(o, p)
+                (o.positionMs() - lo).coerceIn(0, (hi - lo).coerceAtLeast(0)) to (hi - lo).coerceAtLeast(0)
+            }
+        }
+        // lista de canales de Orange (caché de 24 h) en segundo plano: marca los canales sin Últimos 7 días (HLS externos)
+        if (OrangeAccount.configured(this)) Thread { try { OrangeApi(this).channels() } catch (_: Exception) {} }.apply { priority = Thread.MIN_PRIORITY; start() }
+        banner.onFavoritesChanged = { onFavChanged() }
+        root.addView(banner, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        // Reloj: contenedor a todo el ancho; "arriba centro" = gravedad center_horizontal (centrado exacto, sin calcular x)
+        clockBox = FrameLayout(this)
+        clock = ClockPill(this)
+        clockBox.addView(clock, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(clockBox, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply { topMargin = dp(28) })
+        placeClock()
+        status = StatusPill(this)
+        root.addView(status, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(0, dp(28), dp(40), 0) })
+        seekOsd = SeekOsd(this)
+        root.addView(seekOsd, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(72) })
+        // la pastilla de velocidad/posición nunca tapa la miniguía, la barra o el banner: se coloca por encima
+        root.viewTreeObserver.addOnGlobalLayoutListener { liftOsd() }
+        hint = HintPill(this)
+        root.addView(hint, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(36) })
+        setContentView(root)
+        curtain.startup()
+        tv.setCallback(callbacks)
+        tv.setTimeShiftPositionCallback(object : TvView.TimeShiftPositionCallback() {
+            override fun onTimeShiftStartPositionChanged(inputId: String, timeMs: Long) { tsStartRaw = timeMs; normalizeTs() }
+            override fun onTimeShiftCurrentPositionChanged(inputId: String, timeMs: Long) { tsCurrentRaw = timeMs; normalizeTs() }
+        })
+        // Nada de E/S en onCreate: primero se pinta la cortina; inputs, canales y EPG se leen en segundo plano.
+        root.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                root.viewTreeObserver.removeOnPreDrawListener(this)
+                Log.i(PERF, "onCreate -> primer fotograma de UI: ${SystemClock.uptimeMillis() - t0} ms")
+                loadAsync()
+                return true
+            }
+        })
+    }
+
+    private fun loadAsync() {
+        val app = applicationContext
+        Thread {
+            val tim = app.getSystemService(TV_INPUT_SERVICE) as TvInputManager
+            val list: List<TvInputInfo> = try { tim.tvInputList } catch (_: Exception) { emptyList() }
+            val inp = list.firstOrNull { it.id.contains("com.sagemcom.stb.tvinput") }?.id
+            val chs = ChannelStore.load(app).filter { it.usable && it.id.toLongOrNull() != null }.sortedBy { it.lcn ?: Int.MAX_VALUE }
+            EpgStore.warm(app)
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                inputId = inp; channels = chs
+                banner.setChannels(channels)
+                ready = true
+                Log.i(PERF, "datos listos (inputs + canales + EPG): ${SystemClock.uptimeMillis() - t0} ms")
+                handleIntent(intent, first = true)
+                if (started) startPlayback()
+                if (pendingGrid) { pendingGrid = false; if (panel == null && channels.isNotEmpty()) { Log.i(KEY, "Guía encolada: abro"); openGrid() } }
+                ui.postDelayed({ EpgDetails.refreshIfStale(app); EpgJob.schedule(app) }, 4000)
+            }
+        }.apply { name = "zaptv-init"; start() }
+        Thread { OttPlayer.logDecoderLimits() }.apply { priority = Thread.MIN_PRIORITY; start() }
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent != null && ready) handleIntent(intent, first = false)
+    }
+
+    /** Pruebas automáticas (adb): --ez probe true registra cada 2 s el estado real de reproducción (ZapTV-PROBE). */
+    private var probe = false
+    private val probeTick = object : Runnable {
+        override fun run() {
+            if (!probe) return
+            val ch = channels.getOrNull(idx)
+            val o = ottP
+            val main = if (ottMode && o != null) "OTT pos=${o.positionMs()} reloj=${o.wallClockOf(o.positionMs())} detrás=${o.behindMs()} ventana=${o.windowMs()} startover=${o.startOver != null} fotogramas=${o.framesRendered()}${u7d?.let { " u7d=«${it.title}» ${Ui.hm(it.startMs)} live=${o.isLiveWindow()} inicio=${o.windowStartWallMs()} pos=${posLabel(0)}" } ?: ""}"
+                else "IPTV vídeo=$tvVideoNow ts=$tsAvailable tsCurrent=$tsCurrent"
+            val pp = pipPlayer
+            val pipS = if (pip != null) "PiP ${pipChannel?.id} listo=$pipReady fotogramas=${pp?.framesRendered()} audioEnPip=$audioOnPip" else "sin PiP"
+            Log.i("ZapTV-PROBE", "${ch?.id} ${ch?.name} | $main | trick=x$trick paused=$paused | $pipS | panel=${panel?.javaClass?.simpleName}")
+            ui.postDelayed(this, 2000)
+        }
+    }
+
+    private fun handleIntent(i: Intent, first: Boolean) {
+        if (i.hasExtra("probe")) { probe = i.getBooleanExtra("probe", false); ui.removeCallbacks(probeTick); if (probe) ui.post(probeTick) }
+        i.getStringExtra("pip")?.let { id ->
+            // PiP de prueba: si el canal pedido ya está en grande, se abre al momento; si no, al primer fotograma
+            if (!i.hasExtra("channelId") && videoOk) channels.firstOrNull { it.id == id }?.let { ui.postDelayed({ startPip(it) }, 300) } else pendingPip = id
+        }
+        if (i.getBooleanExtra("pipClose", false)) { stopPip(animated = true); return }
+        if (i.getBooleanExtra("pipSwap", false)) { swapPip(); return }
+        // talla de prueba: --es pipSize S|M (lo mismo que INFO/verde en modo control del PiP)
+        i.getStringExtra("pipSize")?.let { z -> if ((z == "S") != Prefs.pipSmall(this)) togglePipSize(); return }
+        // U7D de prueba: --es u7d <canal> abre su guía; --es u7dPlay <canal>:<inicio ms> reproduce ese programa; --ez u7dExit true
+        i.getStringExtra("u7d")?.let { id -> channels.firstOrNull { it.id == id }?.let { ch -> ui.postDelayed({ openCatchup(ch) }, 300) }; return }
+        i.getStringExtra("u7dPlay")?.let { arg ->
+            val id = arg.substringBefore(':'); val st = arg.substringAfter(':').toLongOrNull()
+            val ch = channels.firstOrNull { it.id == id }
+            if (ch != null && st != null) EpgDetails.lookup(this, id, st) { d ->
+                if (d == null || d.pid == null) Log.w(KEY, "U7D prueba: sin programa ${id} @ $st") else { closePanel(animated = false); playCatchup(ch, CatchupStore.toProgram(d)) }
+            }
+            return
+        }
+        if (i.getBooleanExtra("u7dExit", false)) { exitCatchup(); return }
+        if (i.hasExtra("pip") && !i.hasExtra("channelId")) return
+        val want = i.getStringExtra("channelId") ?: Prefs.current(this)
+        var k = channels.indexOfFirst { it.id == want }
+        if (k < 0) k = channels.indexOfFirst { it.favorite }.coerceAtLeast(0)
+        val same = k == idx && (videoOk || ottMode)
+        idx = k
+        if (!first && ZapState.zapFront) {
+            if (!(same && i.getBooleanExtra("home", false))) tuneCurrent()
+            if (i.getBooleanExtra("home", false)) openHome()
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        placeClock()
+        updateClock()
+        ZapState.frontStart()
+        started = true
+        if (ready) startPlayback()
+    }
+
+    private fun startPlayback() {
+        if (channels.isEmpty() || inputId == null) { curtain.message("No hay canales o input de TV"); fallbackToOrange("No hay canales o input de TV"); return }
+        if (!intent.hasExtra("channelId") && channels.getOrNull(idx)?.ott == true && !OrangeAccount.configured(this) && !intent.getBooleanExtra("novideo", false)) {
+            startActivity(Intent(this, MainActivity::class.java).putExtra("standalone", true)); finish(); return
+        }
+        if (intent.getBooleanExtra("novideo", false)) { // solo para capturas de la interfaz (sin sintonizar)
+            curtain.reveal()
+            channels.getOrNull(idx)?.let { banner.show(it, 60_000) }
+            when (intent.getStringExtra("panel")) { "menu" -> openMenu(); "grid" -> openGrid(); "options" -> openOptions(); "home" -> openHome() }
+            return
+        }
+        tuneCurrent()
+        if (intent.getBooleanExtra("home", false) && panel == null) openHome()
+        else homeBar?.let { b -> if (panel === b) { val n = b.signature(); if (n != homeSig) { homeSig = n; b.rebuild() } } }
+    }
+
+    override fun onStop() {
+        started = false
+        ui.removeCallbacksAndMessages(null)
+        stopPip(animated = false)
+        try { tv.reset() } catch (_: Exception) {}
+        ottP?.stop() // ottMode se conserva: al volver, tuneCurrent/leaveOtt restauran la vista correcta
+        tsAvailable = false; paused = false; trick = 0; shiftOtt = false; pendingShift = 0
+        subs.visibility = View.GONE
+        seekOsd.out()
+        ZapState.frontStop()
+        super.onStop()
+    }
+
+    /** Atrás nunca cierra la actividad (red de seguridad si un panel no consumiera la tecla). */
+    @Deprecated("Atrás no sale de ZapTV")
+    override fun onBackPressed() { backLive() }
+
+    // ---------- reproducción ----------
+    private val callbacks = object : TvView.TvInputCallback() {
+        override fun onConnectionFailed(inputId: String) { Log.i("ZapTV", "tv.onConnectionFailed"); if (!ottMode) fallbackToOrange("onConnectionFailed") }
+        override fun onVideoAvailable(inputId: String) {
+            Log.i("ZapTV", "tv.onVideoAvailable")
+            videoOk = true; denied = false; ui.removeCallbacks(watchdog); status.videoReady(); failedOnce = false
+            tvVideoNow = true; ui.removeCallbacks(tvStall)
+            firstFrame()
+            applyPendingRestart()
+        }
+        override fun onVideoUnavailable(inputId: String, reason: Int) {
+            Log.i("ZapTV", "tv.onVideoUnavailable reason=$reason")
+            tvVideoNow = false
+            if (ottMode) return
+            if (reason == TvInputManager.VIDEO_UNAVAILABLE_REASON_TUNING || reason == TvInputManager.VIDEO_UNAVAILABLE_REASON_BUFFERING) armTvStall()
+            when (reason) {
+                TvInputManager.VIDEO_UNAVAILABLE_REASON_TUNING, TvInputManager.VIDEO_UNAVAILABLE_REASON_BUFFERING ->
+                    if (videoOk) status.show("Cargando…", loading = true) // la primera carga la cubre la cortina
+                // 9 = VIDEO_UNAVAILABLE_REASON_CAS_NO_LICENSE (API 30+). El input de Sagemcom lo manda cuando Viaccess
+                // responde DENIED_NO_RIGHT (eVA_UI_DESCRAMBLING_KO_NO_RIGHT_EVENT) para la emisión IPTV, aunque el canal
+                // esté contratado en OTT. No es inequívoco: reintento y, si sigue, OTT transparente.
+                9 -> onCasDenied()
+                else -> curtain.message("Sin señal ($reason)")
+            }
+        }
+        override fun onTimeShiftStatusChanged(inputId: String, status: Int) { tsAvailable = status == TvInputManager.TIME_SHIFT_STATUS_AVAILABLE; if (tsAvailable) applyPendingRestart() }
+        override fun onContentBlocked(inputId: String, rating: TvContentRating) { curtain.message("Contenido bloqueado por control parental") }
+        override fun onTracksChanged(inputId: String, tracks: MutableList<TvTrackInfo>?) { refreshActiveStates() }
+        override fun onTrackSelected(inputId: String, type: Int, trackId: String?) {
+            if (type == TvTrackInfo.TYPE_AUDIO && defaultAudio == null && trackId != null) defaultAudio = trackId
+            refreshActiveStates()
+        }
+    }
+
+    /** CAS sin derechos en IPTV: 1 reintento del tune; después la emisión OTT del mismo canal (o su variante HD). */
+    private fun onCasDenied() {
+        val ch = channels.getOrNull(idx) ?: return
+        // la imagen ya se ha perdido (La 1 UHD da ~8 s de imagen y luego reason 9): sin esto el reintento no se hacía
+        denied = true; videoOk = false; ui.removeCallbacks(watchdog); ui.removeCallbacks(tvStall)
+        if (casRetries < 1) {
+            casRetries++
+            Log.i("ZapTV", "CAS sin derechos (reason 9) en ${ch.id} ${ch.name}: reintento del tune")
+            ui.postDelayed({ if (channels.getOrNull(idx)?.id == ch.id && !videoOk && !ottMode) retune(ch) }, 1500)
+            return
+        }
+        if (OrangeAccount.configured(this)) {
+            Log.i("ZapTV", "CAS sin derechos en IPTV para ${ch.name}: paso transparente a OTT")
+            casOtt = true; ottRetries = 1
+            playOtt(ch)
+            return
+        }
+        if (!casVariant(ch)) curtain.message("Este canal no está incluido en tu suscripción")
+    }
+
+    private fun retune(ch: Channel) {
+        val inp = inputId ?: return
+        try { tv.tune(inp, TvContract.buildChannelUri(ch.id.toLong()), bundle()) } catch (_: Exception) {}
+    }
+
+    /** La 1 UHD sin derechos ni OTT: se prueba la variante HD del mismo canal. */
+    private fun casVariant(ch: Channel): Boolean {
+        if (!ch.name.contains("UHD", true)) return false
+        val base = ch.name.replace("UHD", "", true).trim()
+        val k = channels.indexOfFirst { it.id != ch.id && it.name.replace("HD", "", true).trim().equals(base, true) }
+        if (k < 0) return false
+        Log.i("ZapTV", "${ch.name} sin derechos: variante ${channels[k].name}")
+        status.show("${ch.name} no disponible: ${channels[k].name}", autoClearMs = 3000)
+        zapTo(k)
+        return true
+    }
+
+    /** Primer fotograma del principal (IPTV u OTT): fuera la cortina y lo que estuviera pendiente. */
+    private fun firstFrame() {
+        curtain.reveal()
+        if (!perfVideoLogged) { perfVideoLogged = true; Log.i(PERF, "onCreate -> primer fotograma de vídeo: ${SystemClock.uptimeMillis() - t0} ms") }
+        pendingPicker?.let { (id, type) ->
+            pendingPicker = null
+            if (channels.getOrNull(idx)?.id == id) ui.postDelayed({ if (panel == null) openTrackPicker(type) }, 900)
+        }
+        pendingPip?.let { id ->
+            pendingPip = null
+            val ch = channels.firstOrNull { it.id == id }
+            if (ch != null && ch.id != channels.getOrNull(idx)?.id) ui.postDelayed({ startPip(ch) }, 400)
+        }
+    }
+
+    private fun bundle() = Bundle().apply { putBoolean("isIptv", true); putBoolean("com.sagemcom.stb.TvInput.tune.pip", false) }
+
+    private fun tuneCurrent() {
+        val ch = channels.getOrNull(idx) ?: return
+        val inp = inputId ?: return
+        paused = false; tsAvailable = false; videoOk = false; denied = false
+        clearCatchup()
+        cancelTrick(); shiftOtt = false; pendingShift = 0; casOtt = false; casRetries = 0; defaultAudio = null
+        tsStart = 0; tsCurrent = 0; tsStartRaw = 0; tsCurrentRaw = 0; tsRelative = false; relBase = Long.MAX_VALUE
+        ui.removeCallbacks(watchdog)
+        seekOsd.out(); subs.visibility = View.GONE
+        curtain.channel(ch)
+        if (pipChannel?.id == ch.id) stopPip(animated = true) // el canal del PiP pasa a la pantalla grande
+        if (ch.ott) { // el input de Sagemcom no resuelve canales OTT: SIEMPRE reproductor propio
+            ottRetries = 0
+            if (OrangeAccount.configured(this)) playOttDebounced(ch)
+            else { leaveOtt(); banner.show(ch); curtain.message("${ch.name}: inicia sesión de Orange TV en Ajustes de ZapTV") }
+            return
+        }
+        leaveOtt()
+        tvVideoNow = false; tvStallRetries = 0; armTvStall()
+        if (ch.source == null) ui.postDelayed(watchdog, 10_000)
+        Prefs.setCurrent(this, ch.id); Prefs.pushRecent(this, ch.id)
+        try { tv.tune(inp, TvContract.buildChannelUri(ch.id.toLong()), bundle()) }
+        catch (e: Exception) { fallbackToOrange("tune: ${e.javaClass.simpleName}") }
+        if (audioOnPip) tv.setStreamVolume(0f)
+        banner.show(ch)
+    }
+
+    // ---------- OTT (ExoPlayer + Widevine) ----------
+    /** Zapping rápido por canales OTT: solo se resuelve el canal en el que se para (antirrebote 250 ms). */
+    private var pendingOtt: Runnable? = null
+    private fun playOttDebounced(ch: Channel) {
+        val now = SystemClock.uptimeMillis()
+        val fast = now - lastOttZap < 400
+        lastOttZap = now
+        pendingOtt?.let { ui.removeCallbacks(it) }; pendingOtt = null
+        if (!fast) { playOtt(ch); return }
+        if (ottMode) ottP?.stop() // el anterior se para ya; no se pide manifiesto hasta que el zapping se detenga
+        banner.show(ch)
+        val r = Runnable { pendingOtt = null; if (channels.getOrNull(idx)?.id == ch.id) playOtt(ch) }
+        pendingOtt = r; ui.postDelayed(r, 250)
+    }
+
+    private fun playOtt(ch: Channel, startOverPid: String? = null) {
+        if (startOverPid == null) clearCatchup()
+        try { tv.reset() } catch (_: Exception) {}
+        tv.visibility = View.GONE; ottSurface.visibility = View.VISIBLE
+        ottMode = true
+        Prefs.setCurrent(this, ch.id); Prefs.pushRecent(this, ch.id)
+        banner.show(ch)
+        ott.muted = audioOnPip // el principal suena siempre, salvo que el sonido se haya pasado al PiP
+        ott.play(ch.id, startOverPid)
+    }
+
+    /**
+     * "Desde el principio" del programa que se emitía a la hora [wall]: fuente startover de Orange (catchup con el
+     * referenceProgramId de la EPG, como el addon). Al estar lista salta a [wall] y, si [resumeTrick] != 0, sigue el
+     * barrido a esa velocidad. Devuelve false si no hay programa/cuenta (el llamante decide).
+     */
+    private var startOverTrick = 0
+    private fun startOverAt(ch: Channel?, wall: Long, resumeTrick: Int, seekWall: Long = wall): Boolean {
+        if (ch == null || !OrangeAccount.configured(this)) return false
+        val p = EpgStore.programs(this, ch.id).firstOrNull { it.startMs <= wall && wall < it.endMs } ?: return false
+        if (wall - p.startMs < 5_000) return false // ya en el principio del programa
+        clearCatchup()
+        Log.i(KEY, "startover ${ch.id} ${ch.name}: «${p.title}» desde ${Ui.hm(p.startMs)}, salto a ${Ui.hm(wall)} y barrido x$resumeTrick")
+        trick = 0; ui.removeCallbacks(trickTick)
+        seekOsd.showLoading(R.drawable.ic_restart, "Cargando desde el principio…", "No se pudo cargar desde el principio")
+        EpgDetails.complete(this, ch.id, p) { full ->
+            val pid = full.pid
+            if (channels.getOrNull(idx)?.id != ch.id) { seekOsd.doneLoading(); return@complete }
+            if (pid.isNullOrBlank()) { Log.w(KEY, "startover: sin referenceProgramId"); seekOsd.show(R.drawable.ic_info, "Este programa no está disponible desde el principio", null, false); return@complete }
+            if (!ottMode) { shiftOtt = true; ottRetries = 1; curtain.channel(ch) }
+            pendingRestart = ch.id to seekWall; startOverTrick = resumeTrick
+            playOtt(ch, pid)
+        }
+        return true
+    }
+
+    /** Fin del diferido desde startover: vuelta a la fuente del directo (IPTV si el canal es IPTV). */
+    private fun backToLiveSource() {
+        val ch = channels.getOrNull(idx) ?: return
+        paused = false
+        if (shiftOtt && !ch.ott) { shiftOtt = false; tuneCurrent() } else ott.play(ch.id)
+    }
+
+    private fun leaveOtt() {
+        pendingOtt?.let { ui.removeCallbacks(it) }; pendingOtt = null
+        if (!ottMode) return
+        ottP?.stop(); ottMode = false
+        ottSurface.visibility = View.GONE; tv.visibility = View.VISIBLE
+    }
+
+    override fun onOttReady() {
+        videoOk = true; status.videoReady(); seekOsd.doneLoading()
+        OrangeAccount.setLastError(this, null)
+        firstFrame()
+        applyPendingRestart()
+        if (pendingShift != 0) ui.postDelayed({ applyPendingShift() }, 400)
+        if (u7d != null && u7dSeekPending) {
+            u7dSeekPending = false
+            channels.getOrNull(idx)?.let { CatchupStore.markOk(this, it.id) }
+            ui.postDelayed({ startCatchupAt() }, 300)
+        }
+    }
+    override fun onOttEnded() {
+        if (u7d != null) { exitCatchup("Fin del programa"); return }
+        // 0.8.10: la fuente "desde el principio" es un manifiesto cerrado; al llegar a su final se volvía a quedar parada
+        if (ottP?.startOver != null) { cancelTrick(); paused = false; Log.i(KEY, "fin de la fuente desde el principio: vuelta al directo"); backToLiveSource(); seekOsd.show(R.drawable.ic_live, "En directo", 1f, false) }
+    }
+    override fun onOttPlaying() { videoOk = true; status.videoReady(); seekOsd.doneLoading(); firstFrame() }
+    override fun onOttTracks() { if (defaultAudio == null) defaultAudio = ottP?.audioTracks()?.firstOrNull { it.selected }?.let { "${it.group}:${it.index}" }; refreshActiveStates() }
+    override fun onOttBuffering() { if (videoOk && !paused) status.show("Cargando…", autoClearMs = 6000, loading = true) }
+    override fun onOttCues(text: CharSequence?) {
+        if (text == null) { subs.visibility = View.GONE; return }
+        subs.text = text; subs.visibility = View.VISIBLE
+    }
+    override fun onOttError(msg: String) {
+        seekOsd.doneLoading()
+        val ch = channels.getOrNull(idx) ?: return
+        Log.w("ZapTV", "OTT ${ch.name}: $msg")
+        u7d?.let { p ->
+            Log.w(KEY, "U7D no disponible para ${ch.name} «${p.title}»: $msg")
+            if (u7dSeekPending) p.pid?.let { CatchupStore.markFail(this, ch.id, it) } // solo si nunca llegó a reproducirse
+            exitCatchup("Este programa no está disponible en Últimos 7 días")
+            return
+        }
+        if (ottP?.startOver != null) {
+            Log.w(KEY, "startover no disponible para ${ch.name}: $msg; vuelvo al directo")
+            pendingRestart = null; startOverTrick = 0
+            backToLiveSource()
+            ui.postDelayed({ seekOsd.show(R.drawable.ic_info, "Este programa no está disponible desde el principio", null, false) }, 600)
+            return
+        }
+        if (shiftOtt && !ch.ott) { shiftSourceFailed(msg); return }
+        if (casOtt && !ch.ott) {
+            Log.w("ZapTV", "OTT de respaldo (CAS) no disponible para ${ch.name}: $msg")
+            casOtt = false
+            if (!casVariant(ch)) { leaveOtt(); curtain.message("Este canal no está incluido en tu suscripción") }
+            return
+        }
+        OrangeAccount.setLastError(this, "${ch.lcn ?: ""} ${ch.name}: ${msg.removePrefix(OttPlayer.SOURCE_PREFIX)}")
+        if (ottRetries < 1 && ottMode) {
+            ottRetries++
+            if (!videoOk) curtain.channel(ch) else status.show("Reintentando ${ch.name}…", loading = true)
+            ui.postDelayed({ if (ottMode && channels.getOrNull(idx)?.id == ch.id) ott.play(ch.id) }, 1500)
+        } else if (!videoOk) curtain.message("No se pudo reproducir ${ch.name}")
+        else status.show(if (msg == OttPlayer.FROZEN) "${ch.name}: la imagen se ha congelado" else "No se pudo reproducir ${ch.name}: ${msg.removePrefix(OttPlayer.SOURCE_PREFIX)}", sticky = true)
+    }
+    private var ottRetries = 0
+
+    /** Solo canales IPTV que el input TIF no sintoniza: los reproduce la app de Orange (VoicePortal). Nunca OTT. */
+    private fun delegateToOrange(ch: Channel, why: String) {
+        Log.i("ZapTV", "delegando ${ch.name} en Orange: $why")
+        if (Zapper.switchChannel(this, ch)) {
+            OverlayController.showBanner(this, ch, 7000)
+            finish()
+        } else curtain.message("No se pudo abrir ${ch.name}")
+    }
+
+    private fun fallbackToOrange(why: String) {
+        Log.w("ZapTV", "reproductor propio no disponible: $why")
+        if (failedOnce) return
+        failedOnce = true
+        channels.getOrNull(idx)?.let { if (!it.ott) delegateToOrange(it, why) }
+    }
+
+    private fun zapTo(i: Int) {
+        if (channels.isEmpty()) return
+        idx = ((i % channels.size) + channels.size) % channels.size
+        tuneCurrent()
+    }
+
+    // ---------- teclas ----------
+    private var swallowOk = false
+    private var okLongFired = false
+
+    private fun isOk(k: Int) = k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER || k == KeyEvent.KEYCODE_NUMPAD_ENTER
+
+    private fun isMedia(k: Int) = k in MEDIA
+
+    private fun bannerButtons() { channels.getOrNull(idx)?.let { banner.show(it); banner.setInteractive(true) } }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val k = event.keyCode
+        val down = event.action == KeyEvent.ACTION_DOWN
+        if (down) clock.poke()
+        if (down && event.repeatCount == 0 && k !in KNOWN)
+            Log.i(KEY, "tecla desconocida keyCode=$k (${KeyEvent.keyCodeToString(k)}) scan=${event.scanCode} disp=${event.device?.name}")
+        if (!ready) {
+            // 0.8.10: Guía pulsada antes de tener canales/EPG: se encola y se abre en cuanto estén listos
+            if ((k == KeyEvent.KEYCODE_GUIDE || k == KeyEvent.KEYCODE_PROG_RED) && down && event.repeatCount == 0) { pendingGrid = true; Log.i(KEY, "Guía pulsada antes de estar listo: encolada") }
+            return if (k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_GUIDE || k == KeyEvent.KEYCODE_PROG_RED) true else super.dispatchKeyEvent(event)
+        }
+        if (swallowOk && isOk(k)) { if (!down) swallowOk = false; return true }
+        // timeshift en las teclas multimedia (también con la miniguía o el banner abiertos; no en una confirmación)
+        if (isMedia(k) && panel !is ConfirmView) { if (down) mediaKey(k, event.repeatCount); return true }
+        // OK o Atrás durante el avance/retroceso: reanuda a x1 en ese punto
+        if (trick != 0 && (isOk(k) || k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_ESCAPE)) { if (!down) endTrick(resume = true); return true }
+        if (panel != null) return super.dispatchKeyEvent(event) // los paneles gestionan sus teclas (Atrás cierra)
+        val p = pip
+        if (p != null && p.controlling && pipControlKey(event)) return true
+        if (banner.interactive) {
+            banner.touch()
+            when (k) {
+                KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE, KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_PROG_GREEN -> { if (!down) banner.back(); return true }
+                KeyEvent.KEYCODE_DPAD_UP -> { if (down && event.repeatCount == 0) banner.back(); return true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> return true
+            }
+            return super.dispatchKeyEvent(event)
+        }
+        if (isOk(k)) {
+            if (down) {
+                if (event.repeatCount == 0) okLongFired = false
+                else if (!okLongFired && event.eventTime - event.downTime >= 450) { okLongFired = true; swallowOk = true; openOptions() }
+            } else if (!okLongFired) {
+                // 0.8.9b: en Últimos 7 días, OK enseña la barra del boceto (antes abría la miniguía del directo)
+                if (event.eventTime - event.downTime >= 450) openOptions() else if (u7d != null) showCatchupBar("OK") else openMenu()
+            }
+            return true
+        }
+        if (k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_ESCAPE) { if (!down && !event.isCanceled) backLive(); return true }
+        if (!down) return k in HANDLED || super.dispatchKeyEvent(event)
+        when (k) {
+            // 0.8.9b: en U7D, IZQ./DER./ARRIBA enseñan la barra del boceto (sin entrar en los botones)
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> { if (event.repeatCount == 0) { if (u7d != null) showCatchupBar("flecha") else bannerButtons() }; return true }
+            KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_PROG_GREEN,
+            KeyEvent.KEYCODE_DPAD_DOWN -> { if (event.repeatCount == 0) bannerButtons(); return true }
+            KeyEvent.KEYCODE_DPAD_UP -> { if (event.repeatCount == 0) { if (u7d != null) showCatchupBar("arriba") else channels.getOrNull(idx)?.let { banner.show(it) } }; return true }
+        }
+        when (k) {
+            KeyEvent.KEYCODE_CHANNEL_UP -> zapTo(idx + 1)
+            KeyEvent.KEYCODE_CHANNEL_DOWN -> zapTo(idx - 1)
+            KeyEvent.KEYCODE_PROG_YELLOW -> openMenu()
+            KeyEvent.KEYCODE_GUIDE, KeyEvent.KEYCODE_PROG_RED -> { Log.i(KEY, "Guía (tecla $k)"); openGrid() }
+            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_PROG_BLUE, KeyEvent.KEYCODE_SETTINGS -> openOptions()
+            in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> numberKey(k - KeyEvent.KEYCODE_0)
+            else -> return super.dispatchKeyEvent(event)
+        }
+        return true
+    }
+
+    /** Atrás en directo: cierra la capa de arriba; sin capas no hace nada salvo un aviso discreto. Nunca finish(). */
+    private fun backLive() {
+        when {
+            pip != null -> stopPip(animated = true)
+            u7d != null -> exitCatchup() // en Últimos 7 días, Atrás vuelve al directo (aunque se vea el banner o el aviso)
+            seekOsd.showing && !paused -> seekOsd.out()
+            banner.visibility == View.VISIBLE -> banner.hideSoft()
+            else -> hint.show("Para salir de ZapTV, pulsa Inicio")
+        }
+    }
+
+    private var digits = ""
+    private val commitDigits = Runnable {
+        val n = digits.toIntOrNull(); digits = ""
+        val k = channels.indexOfFirst { it.lcn == n }
+        if (k >= 0) zapTo(k) else status.show("No hay canal ${n ?: ""}", autoClearMs = 2000)
+    }
+    private fun numberKey(d: Int) {
+        if (digits.length >= 4) digits = ""
+        digits += d
+        status.show("Canal $digits")
+        ui.removeCallbacks(commitDigits)
+        ui.postDelayed(commitDigits, 1500)
+    }
+
+    // ---------- timeshift (teclas multimedia: solo pausa, avance y retroceso) ----------
+    /** Velocidad de avance/retroceso: 0 = normal; ±2..±64 (como Movistar). */
+    private var trick = 0
+    /** Posición del barrido: OTT = ms dentro de la ventana; IPTV (TvView) = hora de reloj. */
+    private var trickPos = 0L
+    private val trickTick = object : Runnable {
+        override fun run() { if (trick != 0) { stepTrick(); if (trick != 0) ui.postDelayed(this, TRICK_TICK_MS) } }
+    }
+    /** Canal IPTV que se está viendo por su emisión OTT para poder pausar/retroceder (TvView sin timeshift). */
+    private var shiftOtt = false
+    /** Acción a aplicar cuando la fuente OTT esté lista: 1 pausa, ±1 de velocidad (FF/REW). */
+    private var pendingShift = 0
+
+    private fun mediaKey(k: Int, repeat: Int) {
+        if (repeat > 0) return // mantener pulsado no acelera: cada pulsación sube un nivel
+        Log.i(KEY, "multimedia ${KeyEvent.keyCodeToString(k)} trick=x$trick paused=$paused ott=$ottMode shiftOtt=$shiftOtt ts=$tsAvailable")
+        val action = when (k) {
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_STEP_FORWARD -> 2
+            KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_STEP_BACKWARD -> -2
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PAUSE -> 1
+            else -> 0
+        }
+        // IPTV: el timeshift del input de Sagemcom (búfer de 1 min, timeShiftSeekTo sin efecto real en la imagen) no
+        // sirve para avanzar/retroceder: FF/REW pasan SIEMPRE a la fuente OTT del canal (y de ahí a startover).
+        if (action != 0 && (!canShift() || (!ottMode && action != 1)) && switchToShiftSource(action)) return
+        when (k) {
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> if (trick != 0) endTrick(resume = true) else togglePause()
+            KeyEvent.KEYCODE_MEDIA_PLAY -> when { trick != 0 -> endTrick(resume = true); paused -> togglePause(); else -> showPosition(R.drawable.ic_play) }
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> when { trick != 0 -> endTrick(resume = false); !paused -> togglePause() }
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_STEP_FORWARD -> trickPress(1)
+            KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_STEP_BACKWARD -> trickPress(-1)
+            KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD, KeyEvent.KEYCODE_MEDIA_NEXT -> seekBy(60_000)
+            KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> seekBy(-60_000)
+        }
+    }
+
+    /**
+     * IPTV sin timeshift en TvView: cambio transparente a la emisión OTT del mismo canal (ExoPlayer, ventana de
+     * retroceso del manifiesto) con la cortina de carga. La acción pendiente se aplica al primer fotograma.
+     */
+    private fun switchToShiftSource(action: Int): Boolean {
+        val ch = channels.getOrNull(idx) ?: return false
+        if (ottMode || ch.ott) return false
+        if (!OrangeAccount.configured(this)) { seekOsd.show(R.drawable.ic_info, "Para pausar o retroceder, inicia sesión de Orange TV en Ajustes", null, false); return true }
+        Log.i(KEY, "IPTV ${ch.id} ${ch.name}: TvView sin timeshift -> fuente OTT para timeshift (acción $action)")
+        shiftOtt = true; pendingShift = action; videoOk = false; ottRetries = 1 // sin reintento: si falla se vuelve a IPTV
+        curtain.channel(ch)
+        seekOsd.out()
+        playOtt(ch)
+        return true
+    }
+
+    /** La fuente OTT de timeshift no sirve: vuelta a IPTV (TvView) sin perder el canal. */
+    private fun shiftSourceFailed(why: String) {
+        val ch = channels.getOrNull(idx) ?: return
+        Log.w(KEY, "fuente OTT de timeshift no disponible para ${ch.name}: $why; vuelvo a IPTV")
+        shiftOtt = false; pendingShift = 0
+        tuneCurrent()
+        ui.postDelayed({ seekOsd.show(R.drawable.ic_info, "Este canal no permite pausa ni retroceso", null, false) }, 600)
+    }
+
+    private fun applyPendingShift() {
+        val a = pendingShift
+        if (a == 0 || !ottMode) return
+        if (!(ottP?.seekable ?: false)) { ui.postDelayed({ if (pendingShift != 0) { if (ottP?.seekable == true) applyPendingShift() else shiftSourceFailed("ventana no desplazable") } }, 1500); return }
+        pendingShift = 0
+        Log.i(KEY, "fuente OTT lista (ventana ${ottP?.windowMs()?.div(1000)} s): aplico acción $a")
+        when (a) { 1 -> togglePause(); 2 -> trickPress(1); -2 -> trickPress(-1) }
+    }
+
+    /** FF/REW: cada pulsación en el mismo sentido dobla la velocidad (x2…x64, tope x64); en sentido contrario la baja o invierte. */
+    private fun trickPress(dir: Int) {
+        val icon = if (dir > 0) R.drawable.ic_ff else R.drawable.ic_rew
+        if (!canShift()) { seekOsd.show(icon, "Este canal no permite avanzar ni retroceder", null, false); return }
+        if (dir > 0 && trick == 0 && position().first < LIVE_EDGE_MS && !paused) {
+            if (u7d != null) seekOsd.show(R.drawable.ic_ff, "Final del programa", 1f, false) else seekOsd.show(R.drawable.ic_live, "En directo", 1f, false)
+            return
+        }
+        val next = when {
+            trick == 0 -> 2 * dir
+            Integer.signum(trick) == dir -> (Math.abs(trick) * 2).coerceAtMost(64) * dir
+            Math.abs(trick) > 2 -> trick / 2
+            else -> 2 * dir
+        }
+        if (trick == 0) beginTrick()
+        trick = next
+        Log.i(KEY, "velocidad x$trick")
+        showTrick(true)
+    }
+
+    private var trickTicks = 0
+    private fun beginTrick() {
+        trickTicks = 0
+        if (ottMode) {
+            val o = ottP ?: return; o.setTrick(true); trickPos = o.positionMs()
+            Log.i(KEY, "trick OTT inicio pos=${trickPos} directo=${o.livePositionMs()} ventana=${o.windowMs()} detrás=${o.behindMs()}")
+        } else {
+            if (!paused) tv.timeShiftPause()
+            val now = System.currentTimeMillis()
+            // tsCurrent solo vale si es hora de reloj plausible (el input puede no haberla mandado aún)
+            trickPos = if (tsCurrent in (now - 6 * 3_600_000L)..now) tsCurrent else now
+            Log.i(KEY, "trick IPTV inicio pos=${trickPos} tsStart=${tsStart} tsCurrent=${tsCurrent} now=${now} (input: start=$tsStartRaw current=$tsCurrentRaw relativo=$tsRelative)")
+        }
+        ui.removeCallbacks(trickTick); ui.postDelayed(trickTick, TRICK_TICK_MS)
+    }
+
+    /**
+     * Un paso del barrido (cada 250 ms avanza trick×250 ms). El directo solo corta el AVANCE y el inicio de la ventana
+     * solo el RETROCESO (0.8.4 comparaba ambos límites en los dos sentidos con referencias desfasadas y el retroceso
+     * terminaba al primer paso: "fin velocidad x-2 -> x1/directo" a los 250 ms).
+     */
+    private fun stepTrick() {
+        val d = trick * TRICK_TICK_MS
+        trickTicks++
+        if (ottMode) {
+            val o = ottP ?: return endTrick(resume = true)
+            val live = o.livePositionMs()
+            val t = trickPos + d
+            if (trickTicks % 4 == 1) Log.i(KEY, "trick OTT x$trick objetivo=$t real=${o.positionMs()} reloj=${o.wallClockOf(o.positionMs())} directo=$live ventana=${o.windowMs()} startover=${o.startOver != null} u7d=${u7d != null}")
+            val cu = u7d
+            if (cu != null) {
+                // U7D: el barrido se queda dentro del programa (sin saltar al directo ni a otra fuente)
+                val (lo, hi) = catchupBounds(o, cu)
+                when {
+                    trick > 0 && t >= hi - 2_000 -> { trickPos = (hi - 2_000).coerceAtLeast(lo); endTrick(resume = true); o.seekTo(trickPos); return }
+                    trick < 0 && t <= lo -> { trickPos = lo; endTrick(resume = true); o.seekTo(lo); return }
+                    else -> { trickPos = t; o.trickSeek(t) }
+                }
+                showTrick(false); return
+            }
+            when {
+                trick > 0 && t >= live - LIVE_EDGE_MS -> { endTrick(resume = true, live = true); return }
+                trick < 0 && t <= 0 -> {
+                    // inicio de la ventana del directo: se sigue retrocediendo en la fuente "desde el principio"
+                    if (o.startOver == null && startOverAt(channels.getOrNull(idx), o.wallClockOf(0) - 1000, trick)) return
+                    trickPos = 0; o.trickSeek(0); endTrick(resume = true); return
+                }
+                else -> { trickPos = t; o.trickSeek(t) }
+            }
+        } else {
+            val now = System.currentTimeMillis()
+            // inicio de la ventana: el que diga el input si es plausible y anterior a la posición; si no, 2 h atrás
+            // (el input recorta solo: si timeShiftSeekTo cae fuera, el siguiente tsCurrent lo dirá)
+            val start = if (tsStart in (now - 6 * 3_600_000L) until trickPos) tsStart else now - 2 * 3_600_000L
+            val t = trickPos + d
+            if (trickTicks <= 3) Log.i(KEY, "trick IPTV x$trick t=$t start=$start tsStart=$tsStart tsCurrent=$tsCurrent now=$now")
+            when {
+                trick > 0 && t >= now - LIVE_EDGE_MS -> { endTrick(resume = true, live = true); return }
+                trick < 0 && t <= start -> { trickPos = start; tsSeek(start); tsCurrent = start; endTrick(resume = true); return }
+                else -> { trickPos = t; tsSeek(t); tsCurrent = t }
+            }
+        }
+        showTrick(false)
+    }
+
+    /** Fin del avance/retroceso: reanuda a x1 en esa posición (o en directo), o se queda en pausa. */
+    private fun endTrick(resume: Boolean, live: Boolean = false) {
+        if (trick == 0) return
+        Log.i(KEY, "fin velocidad x$trick -> ${if (live) "directo" else if (resume) "x1" else "pausa"}")
+        trick = 0
+        ui.removeCallbacks(trickTick)
+        if (ottMode) {
+            val o = ottP
+            o?.setTrick(false)
+            if (live && o?.startOver != null) { backToLiveSource(); seekOsd.show(R.drawable.ic_live, "En directo", 1f, false); return }
+            if (live) o?.goLive()
+            paused = !resume
+            o?.setPaused(paused)
+        } else {
+            if (live) tsSeek(System.currentTimeMillis())
+            paused = !resume
+            if (resume) tv.timeShiftResume() else tv.timeShiftPause()
+        }
+        if (live) seekOsd.show(R.drawable.ic_live, "En directo", 1f, false)
+        else showPosition(if (paused) R.drawable.ic_pause else R.drawable.ic_play)
+    }
+
+    private fun cancelTrick() { trick = 0; ui.removeCallbacks(trickTick); ottP?.setTrick(false) }
+
+    private fun showTrick(first: Boolean) {
+        val (behind, f) = position()
+        val pos = posLabel(behind)
+        val icon = if (trick > 0) R.drawable.ic_ff else R.drawable.ic_rew
+        // 0.8.9: con la barra de U7D abajo, la pastilla solo dice la velocidad (sin segunda barra ni posición)
+        if (u7d != null && panel == null) seekOsd.show(icon, "x${Math.abs(trick)}", null, sticky = true, crossfade = first)
+        else seekOsd.show(icon, "x${Math.abs(trick)}  ·  $pos", f, sticky = true, crossfade = first)
+        showCatchupBar(if (first) "velocidad" else "tick")
+    }
+
+    /** U7D: la barra del boceto acompaña al avance/retroceso y a la pausa (la pastilla de velocidad va encima). */
+    private fun showCatchupBar(why: String = "tecla") {
+        if (u7d == null) return
+        val ch = channels.getOrNull(idx) ?: return
+        if (panel != null) return
+        // 0.8.9b: en pausa o avance/retroceso la barra del boceto se queda fija; si no, 6 s
+        val hold = if (trick != 0 || paused) 3_600_000L else 6_000L
+        // 0.8.10: si el banner está a la vista pero SIN la barra (p. ej. el de canal), se vuelve a montar con ella
+        val poke = banner.catchupShowing
+        if (poke) { banner.pokeCatchup(); banner.keepFor(hold) } else banner.show(ch, hold)
+        if (!(poke && why == "tick")) Log.i(KEY, "barra U7D ${if (poke) "refresco" else "mostrar"} (${why}) hold=${hold / 1000}s trick=x$trick paused=$paused vis=${banner.visibility == View.VISIBLE} alpha=${"%.2f".format(Locale.US, banner.alpha)} barra=${banner.catchupShowing}")
+    }
+
+    private fun canShift() = if (ottMode) ottP?.seekable == true else tsAvailable
+
+    /** Retraso respecto al directo (ms) y fracción de la ventana (1 = directo). */
+    private fun position(): Pair<Long, Float?> {
+        val cu = u7d; val oc = ottP
+        if (cu != null && ottMode && oc != null) {
+            val (lo, hi) = catchupBounds(oc, cu)
+            val pos = oc.positionMs()
+            return (hi - pos).coerceAtLeast(0) to (if (hi > lo) ((pos - lo).toFloat() / (hi - lo)).coerceIn(0f, 1f) else null)
+        }
+        if (ottMode) {
+            val o = ottP ?: return 0L to null
+            val w = o.windowMs(); val behind = o.behindMs()
+            return behind to (if (w > 0) (1f - behind.toFloat() / w).coerceIn(0f, 1f) else null)
+        }
+        val now = System.currentTimeMillis()
+        val cur = if (tsCurrent > 0) tsCurrent else now
+        val behind = (now - cur).coerceAtLeast(0)
+        val w = if (tsStart > 0) now - tsStart else 0
+        return behind to (if (w > 0) (1f - behind.toFloat() / w).coerceIn(0f, 1f) else null)
+    }
+
+    private fun fmtBehind(ms: Long): String {
+        val s = (ms / 1000).toInt()
+        if (s < 3) return "En directo"
+        val h = s / 3600; val m = (s % 3600) / 60; val ss = s % 60
+        return if (h > 0) String.format(Locale.US, "−%d:%02d:%02d", h, m, ss) else String.format(Locale.US, "−%d:%02d", m, ss)
+    }
+
+    private fun showPosition(icon: Int) {
+        if (trick != 0) { showTrick(false); return }
+        if (!canShift()) { seekOsd.show(icon, "En directo", null, false); return }
+        val (behind, f) = position()
+        val lbl = if (u7d != null) posLabel(behind) else fmtBehind(behind)
+        if (u7d != null && panel == null) seekOsd.show(icon, if (paused) "En pausa" else "Reproduciendo", null, sticky = paused)
+        else seekOsd.show(icon, if (paused) "En pausa · ${lbl.removePrefix("En directo")}".trimEnd(' ', '·') else lbl, f, sticky = paused)
+        showCatchupBar(if (paused) "pausa" else "reanudar")
+    }
+
+    private fun togglePause() {
+        if (!canShift()) { seekOsd.show(R.drawable.ic_pause, "Este canal no permite pausa", null, false); return }
+        paused = !paused
+        if (ottMode) ott.setPaused(paused) else if (paused) tv.timeShiftPause() else tv.timeShiftResume()
+        showPosition(if (paused) R.drawable.ic_pause else R.drawable.ic_play)
+    }
+
+    private fun seekBy(deltaMs: Long) {
+        val icon = if (deltaMs > 0) R.drawable.ic_ff else R.drawable.ic_rew
+        if (!canShift()) { seekOsd.show(icon, "Este canal no permite avanzar ni retroceder", null, false); return }
+        if (trick != 0) cancelTrick()
+        if (ottMode) ott.seekBy(deltaMs)
+        else {
+            val now = System.currentTimeMillis()
+            val target = ((if (tsCurrent > 0) tsCurrent else now) + deltaMs).coerceIn(if (tsStart > 0) tsStart else now - 60_000, now)
+            tsSeek(target); tsCurrent = target
+        }
+        showPosition(icon)
+    }
+
+    private fun goLive() {
+        if (u7d != null) { exitCatchup(); return }
+        cancelTrick()
+        if (ottMode) { ott.goLive(); ott.setPaused(false) } else { tsSeek(System.currentTimeMillis()); tv.timeShiftResume() }
+        paused = false
+        seekOsd.show(R.drawable.ic_live, "En directo", 1f, false)
+    }
+
+    // ---------- paneles ----------
+    private fun addPanel(v: View, lp: FrameLayout.LayoutParams) {
+        closePanel(animated = false)
+        panel = v
+        (v.parent as? ViewGroup)?.removeView(v)
+        root.addView(v, lp)
+        banner.hideNow()
+        if (pip?.controlling == true) setPipControl(false)
+        updateClock()
+        v.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> if (panel === v) updateClock() }
+    }
+
+    /** Arriba izquierda (48/28 dp) o arriba centro (contenedor a todo el ancho con gravedad center_horizontal). */
+    private fun placeClock() {
+        val center = Prefs.clockCenter(this)
+        val lp = clock.layoutParams as FrameLayout.LayoutParams
+        lp.gravity = Gravity.TOP or (if (center) Gravity.CENTER_HORIZONTAL else Gravity.START)
+        lp.leftMargin = if (center) 0 else dp(48); lp.rightMargin = 0
+        clock.layoutParams = lp
+    }
+
+    private fun updateClock() {
+        val p = panel
+        val clockBottom = dp(28) + clock.height.coerceAtLeast(dp(28)) + dp(8)
+        val blocked = p is GridGuideView || p is GuideView || p is U7dGuideView || (p is TopBound && p.height > 0 && p.contentTop() < clockBottom)
+        val v = if (Prefs.showClock(this) && !blocked) View.VISIBLE else View.GONE
+        if (clockBox.visibility != v) clockBox.visibility = v
+    }
+
+    private fun closePanel(animated: Boolean = true) {
+        val p = panel ?: return
+        panel = null
+        val end = { if (panel !== p) root.removeView(p) }
+        when {
+            !animated -> { p.animate().cancel(); root.removeView(p) }
+            p is ZapBarView -> { p.release(); p.animateOut(end) }
+            p is ZapGuideView -> { p.release(); p.animateOut(end) }
+            p is OptionsView -> p.animateOut(end)
+            else -> { p.animate().alpha(0f).setStartDelay(0).setDuration(140).withEndAction { end(); p.alpha = 1f }.start() }
+        }
+        (p as? GridGuideView)?.release(); (p as? GuideView)?.release()
+        (p as? U7dGuideView)?.release()
+        updateClock()
+        tv.requestFocus()
+    }
+
+    private fun openHome() {
+        val b = homeBar ?: ZapBarView(this,
+            onZap = { ch ->
+                closePanel()
+                val k = channels.indexOfFirst { it.id == ch.id }
+                when {
+                    k >= 0 && k == idx && (videoOk || ottMode) -> channels.getOrNull(idx)?.let { banner.show(it) }
+                    k >= 0 -> zapTo(k)
+                    Zapper.switchChannel(this, ch) -> { OverlayController.showBanner(this, ch); finish() } // canal fuera del TIF
+                    else -> status.show("No se pudo cambiar a ${ch.name}")
+                }
+            },
+            onClose = { closePanel() },
+            onOrange = { if (Zapper.openOrange(this)) finish() },
+            onSettings = { closePanel(); startActivity(Intent(this, SettingsActivity::class.java)) },
+            onGuide = { closePanel(); openGrid() },
+            autoHideMs = 0,
+            actions = bannerActions,
+            onFavoritesChanged = { onFavChanged() },
+        ).also { homeBar = it; homeSig = it.signature() }
+        val n = b.signature(); if (n != homeSig) { homeSig = n; b.rebuild() }
+        b.liveId = channels.getOrNull(idx)?.id
+        addPanel(b, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        b.animateIn()
+    }
+
+    private fun openMenu() = openChannelMenu { ch ->
+        val k = channels.indexOfFirst { it.id == ch.id }
+        closePanel(); if (k >= 0) zapTo(k)
+    }
+
+    private fun openChannelMenu(pick: (Channel) -> Unit) {
+        guidePick = pick
+        if (miniGuide?.favVersion != ChannelStore.favVersion) miniGuide = null
+        val g = miniGuide ?: ZapGuideView(this, onZap = { guidePick(it) }, onClose = { closePanel() },
+            actions = bannerActions, onFavoritesChanged = { onFavChanged() }).also { miniGuide = it }
+        g.prepare()
+        addPanel(g, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        g.animateIn()
+    }
+
+    private fun openGrid() {
+        // 0.8.9: guía por canal y día (estilo Últimos 7 días), de 7 días atrás al último día con EPG; abre al instante
+        // con filas esqueleto mientras llega la programación
+        val g = GuideView(this, channels, channels.getOrNull(idx), bannerActions,
+            onPlay = { c, p -> closePanel(); playCatchup(c, p) },
+            onLive = { ch -> val k = channels.indexOfFirst { it.id == ch.id }; closePanel(); if (k >= 0 && k != idx) zapTo(k) },
+            onInfo = { status.show(it, autoClearMs = 3000) },
+            onClose = { closePanel() }, onFavoritesChanged = { onFavChanged() })
+        addPanel(g, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        Ui.fadeIn(g, 0f, 160)
+        g.start()
+    }
+
+    private fun sidePanel(o: OptionsView) {
+        o.onClose = { closePanel() }
+        addPanel(o, FrameLayout.LayoutParams(dp(380), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END))
+        o.animateIn()
+    }
+
+    private fun openOptions() {
+        val o = OptionsView(this)
+        o.row(R.drawable.ic_guide, "Guía de programación") { closePanel(); openGrid() }
+        o.row(R.drawable.ic_info, "Ficha del programa", { "estrella, PiP, audio, subtítulos, desde el principio, grabar" }) { closePanel(); bannerButtons() }
+        if (canShift()) {
+            o.row(R.drawable.ic_pause, { if (paused) "Reanudar" else "Pausa" }) { togglePause() }
+            o.row(R.drawable.ic_rew, "Retroceder 30 s") { seekBy(-30_000) }
+            o.row(R.drawable.ic_ff, "Avanzar 30 s") { seekBy(30_000) }
+            o.row(R.drawable.ic_live, "Volver al directo", { if (paused || position().first > 3000) "en diferido" else "" }) { goLive() }
+        }
+        o.row(R.drawable.ic_audio, "Audio", { audioLabel() }) { closePanel(); openTrackPicker(0) }
+        o.row(R.drawable.ic_subs, "Subtítulos", { subsLabel() }) { closePanel(); openTrackPicker(1) }
+        o.row(R.drawable.ic_pip, "Imagen en imagen (PiP)", { pipChannel?.let { "${it.name}  ·  OK para cambiar de canal" } ?: "Elegir canal" }) { closePanel(); openPipPicker() }
+        if (pip != null) {
+            o.row(R.drawable.ic_swap, "Intercambiar PiP ↔ principal", { pipChannel?.name ?: "" }) { closePanel(); swapPip() }
+            o.row(R.drawable.ic_volume, "Sonido", { if (audioOnPip) "En el PiP" else "En la pantalla grande" }) { togglePipAudio() }
+            o.row(R.drawable.ic_move, "Mover PiP", { CORNERS[pip?.corner ?: 1] + "  ·  flechas" }) { closePanel(); setPipControl(true) }
+            o.row(R.drawable.ic_pip, "Tamaño del PiP", { if (Prefs.pipSmall(this)) "S (pequeño)  ·  OK para M" else "M (normal)  ·  OK para S" }) { closePanel(); togglePipSize() }
+            o.row(R.drawable.ic_close, "Cerrar PiP") { closePanel(); stopPip(animated = true) }
+        }
+        o.row(R.drawable.ic_home, "Inicio ZapTV") { closePanel(); openHome() }
+        o.row(R.drawable.ic_open, "Abrir Orange TV") { if (Zapper.openOrange(this)) finish() }
+        o.row(R.drawable.ic_settings, "Ajustes de ZapTV") { closePanel(); startActivity(Intent(this, SettingsActivity::class.java)) }
+        sidePanel(o)
+        o.focusFirst()
+    }
+
+    // ---------- audio y subtítulos (pistas reales: TvView en IPTV, Media3 en OTT) ----------
+    private fun langName(code: String?): String {
+        if (code.isNullOrBlank() || code == "und") return ""
+        return Locale.forLanguageTag(code).getDisplayLanguage(Locale("es", "ES")).replaceFirstChar { it.uppercase() }
+    }
+
+    private fun tvTrackLabel(t: TvTrackInfo, n: Int): String {
+        val parts = ArrayList<String>(3)
+        langName(t.language).takeIf { it.isNotEmpty() }?.let { parts.add(it) }
+        t.description?.toString()?.takeIf { it.isNotBlank() && parts.none { p -> p.equals(it, true) } }?.let { parts.add(it) }
+        if (t.type == TvTrackInfo.TYPE_AUDIO) when { t.audioChannelCount >= 6 -> parts.add("5.1"); t.audioChannelCount == 2 -> parts.add("Estéreo"); t.audioChannelCount == 1 -> parts.add("Mono") }
+        return if (parts.isEmpty()) "Pista $n" else parts.joinToString(" · ")
+    }
+
+    /** Código corto de idioma para la etiqueta del botón ("ES", "EN"); "" si no se conoce. */
+    private fun shortLang(code: String?): String {
+        if (code.isNullOrBlank() || code == "und") return ""
+        val l = Locale.forLanguageTag(code).language.ifBlank { code }
+        val two = when (l) { "spa" -> "es"; "eng" -> "en"; "cat" -> "ca"; "fre", "fra" -> "fr"; "ger", "deu" -> "de"; "ita" -> "it"; "por" -> "pt"; "qaa", "qad", "ads" -> "AD"; else -> l }
+        return two.take(3).uppercase(Locale.ROOT)
+    }
+
+    /** Audio distinto del de por defecto: etiqueta con su idioma; null si es el de por defecto. */
+    private fun audioState(): String? {
+        if (ottMode) {
+            val o = ottP ?: return null
+            val sel = o.audioTracks().firstOrNull { it.selected } ?: return null
+            if (defaultAudio == null || "${sel.group}:${sel.index}" == defaultAudio) return null
+            return shortLang(sel.lang)
+        }
+        val sel = try { tv.getSelectedTrack(TvTrackInfo.TYPE_AUDIO) } catch (_: Exception) { null } ?: return null
+        if (defaultAudio == null || sel == defaultAudio) return null
+        return shortLang(tv.getTracks(TvTrackInfo.TYPE_AUDIO)?.firstOrNull { it.id == sel }?.language)
+    }
+
+    /** Subtítulos activados: etiqueta con su idioma; null si están desactivados. */
+    private fun subsState(): String? {
+        if (ottMode) {
+            val o = ottP ?: return null
+            if (!o.textEnabled()) return null
+            return shortLang(o.textTracks().firstOrNull { it.selected }?.lang)
+        }
+        val sel = try { tv.getSelectedTrack(TvTrackInfo.TYPE_SUBTITLE) } catch (_: Exception) { null } ?: return null
+        return shortLang(tv.getTracks(TvTrackInfo.TYPE_SUBTITLE)?.firstOrNull { it.id == sel }?.language)
+    }
+
+    /** PiP, audio o subtítulos cambiados: botones de banner, miniguía, barra y rejilla al día (sin reconstruir). */
+    private fun refreshActiveStates() {
+        banner.refreshStates()
+        when (val p = panel) { is ZapGuideView -> p.refreshStates(); is ZapBarView -> p.refreshStates(); is GridGuideView -> p.refreshStates(); is GuideView -> p.refreshStates() }
+    }
+
+    private fun audioLabel(): String = if (ottMode) ottP?.audioLabel() ?: "—" else {
+        val sel = tv.getSelectedTrack(TvTrackInfo.TYPE_AUDIO)
+        val l = tv.getTracks(TvTrackInfo.TYPE_AUDIO) ?: emptyList()
+        l.indexOfFirst { it.id == sel }.let { i -> if (i >= 0) tvTrackLabel(l[i], i + 1) else "—" }
+    }
+
+    private fun subsLabel(): String = if (ottMode) ottP?.textLabel() ?: "Desactivados" else {
+        val sel = tv.getSelectedTrack(TvTrackInfo.TYPE_SUBTITLE)
+        val l = tv.getTracks(TvTrackInfo.TYPE_SUBTITLE) ?: emptyList()
+        l.indexOfFirst { it.id == sel }.let { i -> if (i >= 0) tvTrackLabel(l[i], i + 1) else "Desactivados" }
+    }
+
+    /** Selector compacto con las pistas reales; [type] 0 = audio, 1 = subtítulos. */
+    private fun openTrackPicker(type: Int) {
+        val audio = type == 0
+        val o = OptionsView(this, if (audio) "Audio" else "Subtítulos")
+        o.closeOnPick = true
+        val kindIcon = if (audio) R.drawable.ic_audio else R.drawable.ic_subs
+        var focus = 0; var n = 0
+        if (ottMode) {
+            val o2 = ott
+            val list = if (audio) o2.audioTracks() else o2.textTracks()
+            val textOn = o2.textEnabled()
+            if (!audio) { o.row(if (!textOn) R.drawable.ic_check else R.drawable.ic_close, "Desactivados") { o2.disableText(); closePanel(); hint.show("Subtítulos desactivados") }; n++ }
+            for (t in list) {
+                val sel = t.selected && (audio || textOn)
+                if (sel) focus = n
+                o.row(if (sel) R.drawable.ic_check else kindIcon, t.label) { o2.select(t); closePanel(); hint.show((if (audio) "Audio: " else "Subtítulos: ") + t.label) }
+                n++
+            }
+            if (list.isEmpty()) { o.row(R.drawable.ic_info, if (audio) "Este canal solo tiene una pista de audio" else "Este canal no emite subtítulos") { closePanel() }; n++ }
+        } else {
+            val tt = if (audio) TvTrackInfo.TYPE_AUDIO else TvTrackInfo.TYPE_SUBTITLE
+            val list = tv.getTracks(tt) ?: emptyList()
+            val sel = tv.getSelectedTrack(tt)
+            if (!audio) { o.row(if (sel == null) R.drawable.ic_check else R.drawable.ic_close, "Desactivados") { tv.setCaptionEnabled(false); tv.selectTrack(tt, null); closePanel(); hint.show("Subtítulos desactivados") }; n++ }
+            list.forEachIndexed { i, t ->
+                val isSel = t.id == sel
+                if (isSel) focus = n
+                val label = tvTrackLabel(t, i + 1)
+                o.row(if (isSel) R.drawable.ic_check else kindIcon, label) {
+                    if (!audio) tv.setCaptionEnabled(true)
+                    tv.selectTrack(tt, t.id); closePanel(); hint.show((if (audio) "Audio: " else "Subtítulos: ") + label)
+                }
+                n++
+            }
+            if (list.isEmpty()) { o.row(R.drawable.ic_info, if (audio) "Este canal solo tiene una pista de audio" else "Este canal no emite subtítulos") { closePanel() }; n++ }
+        }
+        sidePanel(o)
+        o.focusIndex(focus)
+    }
+
+    /** Un favorito cambió: lista de zapping y paneles reutilizables al día. */
+    private fun onFavChanged() {
+        val cur = channels.getOrNull(idx)?.id
+        channels = ChannelStore.load(this).filter { it.usable && it.id.toLongOrNull() != null }.sortedBy { it.lcn ?: Int.MAX_VALUE }
+        idx = channels.indexOfFirst { it.id == cur }.coerceAtLeast(0)
+        banner.setChannels(channels)
+        homeBar?.let { b -> if (panel === b) homeSig = b.signature() }
+    }
+
+    // ---------- atajos de la ficha: desde el principio, grabar, PiP, audio, subtítulos ----------
+    private val bannerActions = object : BannerActions {
+        override fun canRestart(ch: Channel, p: Program): Boolean {
+            if (!p.airing()) return false
+            val cur = channels.getOrNull(idx)
+            if (cur?.id == ch.id) return (if (ottMode) ottP?.canSeekToWallClock(p.startMs) == true else tsAvailable && tsStart > 0 && p.startMs >= tsStart) || OrangeAccount.configured(this@PlayerActivity)
+            return ch.ott && OrangeAccount.configured(this@PlayerActivity)
+        }
+        override fun restart(ch: Channel, p: Program) {
+            val cur = channels.getOrNull(idx)
+            if (cur?.id == ch.id) { seekToStart(p.startMs); banner.setInteractive(false); if (panel is GridGuideView || panel is GuideView) closePanel(); return }
+            val k = channels.indexOfFirst { it.id == ch.id }
+            if (k < 0) return
+            pendingRestart = ch.id to p.startMs
+            closePanel(); zapTo(k)
+        }
+        override fun record(ch: Channel, p: Program) = confirmRecording(ch, p)
+        override fun canPip(ch: Channel) = ch.usable && OrangeAccount.configured(this@PlayerActivity)
+        /** Botón PiP como interruptor: activo = cerrar; en el canal de la pantalla grande sin PiP = elegir canal. */
+        override fun pip(ch: Channel) {
+            val isMain = ch.id == channels.getOrNull(idx)?.id
+            closePanel(); banner.setInteractive(false)
+            when {
+                pip != null && (isMain || pipChannel?.id == ch.id) -> stopPip(animated = true)
+                isMain -> openPipPicker()
+                else -> startPip(ch)
+            }
+        }
+        override fun pipActive(ch: Channel) = pip != null && (pipChannel?.id == ch.id || ch.id == channels.getOrNull(idx)?.id)
+        override fun audioBadge(ch: Channel): String? = if (ch.id == channels.getOrNull(idx)?.id) audioState() else null
+        override fun subsBadge(ch: Channel): String? = if (ch.id == channels.getOrNull(idx)?.id) subsState() else null
+        override fun audio(ch: Channel) = tracksFor(ch, 0)
+        override fun subtitles(ch: Channel) = tracksFor(ch, 1)
+        override fun canCatchup(ch: Channel) = CatchupStore.offered(this@PlayerActivity, ch)
+        override fun catchup(ch: Channel) = openCatchup(ch)
+    }
+
+    // ---------- Últimos 7 días (U7D) ----------
+    private fun openCatchup(ch: Channel) {
+        banner.setInteractive(false)
+        val g = U7dGuideView(this, ch,
+            onPlay = { c, p -> closePanel(); playCatchup(c, p) },
+            onInfo = { status.show(it, autoClearMs = 3000) },
+            onClose = { closePanel() })
+        addPanel(g, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        Ui.fadeIn(g, 0f, 160)
+        g.start()
+    }
+
+    /**
+     * Reproduce un programa ya emitido: GetLivePlayingInfo con time_shifting_service=catchup y su referenceProgramId
+     * (get_u7d_playing_info del addon) en el reproductor propio con Widevine. Al estar listo salta al inicio del
+     * programa; avance/retroceso x2…x64 dentro del programa; Atrás, "Volver al directo" o el final vuelven al directo
+     * (IPTV si el canal es IPTV). Si el programa está en emisión, es "desde el principio".
+     */
+    private fun playCatchup(ch: Channel, p: Program) {
+        val k = channels.indexOfFirst { it.id == ch.id }
+        if (k < 0) { status.show("Este canal no está en tu lista de ZapTV", autoClearMs = 3000); return }
+        if (p.airing()) { bannerActions.restart(ch, p); return }
+        val pid = p.pid ?: run { status.show("Este programa no está disponible en Últimos 7 días", autoClearMs = 3000); return }
+        Log.i(KEY, "U7D ${ch.id} ${ch.name}: «${p.title}» ${CatchupStore.dayShort(p.startMs)} ${Ui.hm(p.startMs)}–${Ui.hm(p.endMs)} pid=$pid")
+        cancelTrick(); paused = false; pendingShift = 0; pendingRestart = null; startOverTrick = 0
+        ui.removeCallbacks(watchdog); ui.removeCallbacks(tvStall)
+        if (pipChannel?.id == ch.id) stopPip(animated = true)
+        idx = k
+        shiftOtt = !ch.ott // al volver al directo: IPTV (TvView) si el canal es IPTV
+        casOtt = false; videoOk = false; ottRetries = 1 // sin reintento genérico: si falla se avisa y se vuelve al directo
+        u7d = p; u7dSeekPending = true
+        banner.catchup = ch.id to p
+        curtain.channel(ch)
+        playOtt(ch, pid)
+        seekOsd.showLoading(R.drawable.ic_history, "Últimos 7 días · ${CatchupStore.dayShort(p.startMs)} ${Ui.hm(p.startMs)} · ${p.title}", "Este programa no está disponible en Últimos 7 días")
+    }
+
+    private fun clearCatchup() { u7d = null; u7dSeekPending = false; banner.catchup = null }
+
+    /** Fin de U7D (Atrás, "Volver al directo", final del programa o error): directo del mismo canal. */
+    private fun exitCatchup(note: String? = null) {
+        val p = u7d ?: return
+        Log.i(KEY, "U7D fin «${p.title}»: vuelta al directo${note?.let { " ($it)" } ?: ""}")
+        clearCatchup()
+        cancelTrick()
+        ottRetries = 0
+        backToLiveSource()
+        seekOsd.show(R.drawable.ic_live, note?.let { "$it · En directo" } ?: "En directo", 1f, false)
+    }
+
+    /** Programa U7D listo: salto a su inicio (hora de reloj si el manifiesto la da; si no, inicio del contenido). */
+    private fun startCatchupAt() {
+        val o = ottP ?: return; val p = u7d ?: return
+        val (lo, hi) = catchupBounds(o, p)
+        Log.i(KEY, "U7D listo: ${o.windowInfo()} -> inicio del programa en pos=$lo (fin en $hi)")
+        o.seekTo(lo); o.setPaused(false); paused = false
+        seekOsd.show(R.drawable.ic_history, "${p.title} · ${CatchupStore.dayShort(p.startMs)} ${Ui.hm(p.startMs)}", 0f, false)
+    }
+
+    /** Límites del programa dentro de la ventana (ms): inicio y final (o el directo si la ventana aún crece). */
+    private fun catchupBounds(o: OttPlayer, p: Program): Pair<Long, Long> {
+        val dur = o.windowMs()
+        val ws = o.windowStartWallMs()
+        val lo = if (ws != null && p.startMs > ws && p.startMs - ws < dur) p.startMs - ws else 0L
+        var hi = if (ws != null && p.endMs > ws) minOf(p.endMs - ws, dur) else dur
+        if (o.isLiveWindow()) hi = minOf(hi, o.livePositionMs())
+        return lo to maxOf(hi, lo)
+    }
+
+    private fun clockOf(ms: Long): String {
+        val s0 = (ms.coerceAtLeast(0) / 1000).toInt(); val h = s0 / 3600; val m = (s0 % 3600) / 60; val ss = s0 % 60
+        return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, ss) else String.format(Locale.US, "%d:%02d", m, ss)
+    }
+
+    /** Texto de posición: en U7D "12:34 / 58:00" (transcurrido / duración); si no, el retraso respecto al directo. */
+    private fun liftOsd() {
+        if (!::seekOsd.isInitialized) return
+        var top = Int.MAX_VALUE
+        val p = panel
+        if ((p is ZapGuideView || p is ZapBarView) && p.visibility == View.VISIBLE && p.height > 0) top = minOf(top, (p as TopBound).contentTop())
+        if (banner.visibility == View.VISIBLE && banner.height > 0) top = minOf(top, banner.contentTop())
+        val base = dp(72)
+        val want = if (top == Int.MAX_VALUE || root.height == 0) base else maxOf(base, root.height - top + dp(16))
+        val lp = seekOsd.layoutParams as FrameLayout.LayoutParams
+        if (lp.bottomMargin != want) { lp.bottomMargin = want; seekOsd.layoutParams = lp }
+    }
+
+    private fun posLabel(behind: Long): String {
+        val o = ottP; val p = u7d
+        if (p != null && o != null && ottMode) {
+            val (lo, hi) = catchupBounds(o, p)
+            return "${clockOf(o.positionMs() - lo)} / ${clockOf(hi - lo)}"
+        }
+        return fmtBehind(behind)
+    }
+
+    private fun tracksFor(ch: Channel, type: Int) {
+        closePanel(); banner.setInteractive(false)
+        if (ch.id == channels.getOrNull(idx)?.id) { openTrackPicker(type); return }
+        val k = channels.indexOfFirst { it.id == ch.id }
+        if (k < 0) return
+        pendingPicker = ch.id to type
+        zapTo(k)
+    }
+
+    private fun seekToStart(t: Long) {
+        val ok = if (ottMode) ott.seekToWallClock(t)
+        else if (tsAvailable && tsStart > 0 && t >= tsStart) { tsSeek(t); true } else false
+        Log.i(KEY, "desde el principio: salto a ${Ui.hm(t)} ok=$ok (ott=$ottMode startover=${ottP?.startOver != null})")
+        if (ok) {
+            paused = false
+            val tr = startOverTrick; startOverTrick = 0
+            if (tr != 0 && ottMode) { beginTrick(); trick = tr; Log.i(KEY, "startover listo: sigo el barrido x$trick"); showTrick(true) }
+            else seekOsd.show(R.drawable.ic_restart, "Desde el principio · ${Ui.hm(t)}", position().second, false)
+        } else if (!(ottMode && ottP?.startOver != null) && startOverAt(channels.getOrNull(idx), t + 5_500, 0, seekWall = t)) {
+            Log.i(KEY, "desde el principio fuera de la ventana: fuente startover")
+        } else status.show("Este programa no está disponible desde el principio")
+    }
+
+    private fun applyPendingRestart() {
+        val (id, t) = pendingRestart ?: return
+        if (channels.getOrNull(idx)?.id != id) { pendingRestart = null; return }
+        if (!ottMode && !tsAvailable) return
+        pendingRestart = null
+        ui.postDelayed({ seekToStart(t) }, 300)
+    }
+
+    private fun confirmRecording(ch: Channel, p: Program) {
+        if (!OrangeAccount.configured(this)) { status.show("Para grabar, inicia sesión de Orange TV en Ajustes de ZapTV"); return }
+        banner.setInteractive(false)
+        val v = ConfirmView(this, "¿Grabar «${p.title}»?",
+            (ch.lcn?.let { "$it · " } ?: "") + ch.name + "  ·  ${Ui.hm(p.startMs)} – ${Ui.hm(p.endMs)}",
+            "Grabar programa", R.drawable.ic_record,
+            onYes = { closePanel(); doRecord(ch, p) },
+            onNo = { closePanel() })
+        addPanel(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        v.enter()
+    }
+
+    private fun doRecord(ch: Channel, p: Program) {
+        status.show("Programando la grabación…", autoClearMs = 20_000)
+        EpgDetails.complete(this, ch.id, p) { full ->
+            val pid = full.pid
+            if (pid.isNullOrBlank()) { status.show("No se pudo grabar: Orange no identifica este programa"); return@complete }
+            Thread {
+                val msg = try {
+                    val m = OrangeApi(this).orderRecording(pid)
+                    "Grabación programada: ${p.title}" + if (m.isNotBlank() && m.length < 80) " ($m)" else ""
+                } catch (e: Exception) { "No se pudo grabar: ${e.message ?: e.javaClass.simpleName}" }
+                ui.post { if (!isFinishing) status.show(msg, autoClearMs = 5000) }
+            }.start()
+        }
+    }
+
+    // ---------- PiP ----------
+    /**
+     * Ventana pequeña SIEMPRE por OTT (ExoPlayer propio, sin tunneling, sin sonido, pista ≤ 960×540 y ≤ 2,5 Mb/s,
+     * decodificador seguro c2.bcm.decoder.avc.secure si el canal lleva Widevine). Sirve sobre un principal IPTV (TvView)
+     * o OTT (tunnel.secure). El TvView NO se usa como ventana pequeña: en la 0.8.3 el input de Sagemcom no dio una
+     * segunda sesión IPTV (solo onVideoUnavailable reason=1). Un canal "IPTV" se pide a Orange por OTT con su id; si
+     * Orange no lo da o el decodificador falla dos veces, se cierra con aviso (nunca queda una ventana negra).
+     */
+    private fun startPip(ch: Channel, surfaceOnly: Boolean = false) {
+        if (!OrangeAccount.configured(this)) { hint.show("Para el PiP inicia sesión de Orange TV en Ajustes"); return }
+        val main = channels.getOrNull(idx)
+        if (ch.id == main?.id) { hint.show("${ch.name} ya está en la pantalla grande"); return }
+        stopPip(animated = false)
+        Log.i(PIP_TAG, "inicio: canal ${ch.id} ${ch.name} (ott=${ch.ott}) sobre principal ${main?.id} ${if (ottMode) "OTT tunnel" else "IPTV TvView"}")
+        // 0.8.9: sin decodificador seguro -> TextureView (lo compone la GPU dentro de la interfaz, sin ventana de vídeo
+        // de hardware: el principal ya no se pone verde). Con decodificador seguro -> SurfaceView (lo único que admite
+        // contenido protegido). El canal se marca como "seguro" la primera vez que el reproductor elige uno.
+        val texture = !surfaceOnly && !Prefs.pipSecure(this, ch.id)
+        val sv: View = if (texture) android.view.TextureView(this).apply { isOpaque = true }
+            else android.view.SurfaceView(this).apply { setSecure(!capture); setZOrderMediaOverlay(true) }
+        Log.i(PIP_TAG, "salida del PiP: ${if (texture) "TextureView (GPU)" else "SurfaceView (ventana de vídeo)"}")
+        val small = Prefs.pipSmall(this)
+        val w = PipWindow(this, sv, pipTitle(ch), small)
+        root.addView(w, root.indexOfChild(curtain), FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START))
+        pip = w; pipChannel = ch; pipReady = false; audioOnPip = false
+        w.place(Prefs.pipCorner(this), animate = false)
+        w.enter()
+        w.setLoading(true)
+        val player = OttPlayer(this, sv, object : OttPlayer.Listener {
+            override fun onOttReady() { pipReadyNow(ch) }
+            override fun onOttPlaying() { pipReadyNow(ch) }
+            override fun onOttBuffering() {}
+            override fun onOttError(msg: String) {
+                Log.w(PIP_TAG, "error canal ${ch.id}: $msg")
+                if (texture && !msg.startsWith(OttPlayer.SOURCE_PREFIX) && pipChannel?.id == ch.id) {
+                    // con textura, un contenido que exige decodificador seguro falla: se reintenta una vez en SurfaceView
+                    Log.i(PIP_TAG, "canal ${ch.id}: fallo con textura; reintento en SurfaceView")
+                    Prefs.setPipSecure(this@PlayerActivity, ch.id)
+                    ui.post { if (pipChannel?.id == ch.id) startPip(ch, surfaceOnly = true) }
+                    return
+                }
+                // "no disponible por Internet" solo si Orange no da la fuente; un fallo del reproductor/decodificador
+                // (p. ej. sin decodificador seguro libre con otro canal con DRM en grande) es "no admite PiP ahora"
+                failPip(if (msg.startsWith(OttPlayer.SOURCE_PREFIX)) "PiP: ${ch.name} no está disponible por Internet" else "Este canal no admite PiP ahora")
+            }
+        }, tunneling = false, muted = true, pip = true)
+        player.pipSmall = small
+        if (texture) player.onSecureOnTexture = {
+            ui.post {
+                if (pipChannel?.id == ch.id && pipPlayer === player) {
+                    Log.i(PIP_TAG, "canal ${ch.id}: decodificador seguro; paso a SurfaceView")
+                    Prefs.setPipSecure(this, ch.id)
+                    startPip(ch, surfaceOnly = true)
+                }
+            }
+        }
+        pipPlayer = player
+        player.play(ch.id)
+        ui.postDelayed(pipWatch, 8_000)
+        setPipControl(true)
+        refreshActiveStates()
+    }
+
+    private fun pipReadyNow(ch: Channel) {
+        if (pipReady || pipChannel?.id != ch.id) return
+        pipReady = true
+        ui.removeCallbacks(pipWatch); ui.removeCallbacks(pipWatch2)
+        pip?.setLoading(false)
+        Log.i(PIP_TAG, "imagen: canal ${ch.id} drm=${pipPlayer?.drm}")
+        // el principal sigue sonando: se reafirma su volumen al abrir el PiP (y a los 2 s, cuando el decodificador del
+        // PiP ya ha arrancado del todo) y se deja constancia en el log para las pruebas automáticas
+        if (!audioOnPip) { mainVolume(1f); ui.postDelayed({ if (pip != null && !audioOnPip) { mainVolume(1f); Log.i(PIP_TAG, "audio principal reafirmado (ott=$ottMode)") } }, 2000) }
+    }
+
+    private fun pipTitle(ch: Channel) = (ch.lcn?.let { "$it · " } ?: "") + ch.name
+
+    private fun failPip(msg: String) {
+        Log.i(PIP_TAG, "cierre con aviso: $msg")
+        stopPip(animated = true)
+        hint.show(msg, 3000)
+    }
+
+    private fun stopPip(animated: Boolean) {
+        val w = pip ?: return
+        pip = null
+        ui.removeCallbacks(pipWatch); ui.removeCallbacks(pipWatch2); ui.removeCallbacks(pipCtlEnd)
+        // release del PiP: listeners fuera antes de liberar, espera máx. 250 ms (el decodificador seguro termina de
+        // liberarse en el hilo de reproducción de ExoPlayer) y sus errores tardíos se ignoran: el principal no se toca
+        pipPlayer?.let { try { it.dispose() } catch (e: Exception) { Log.w(PIP_TAG, "release PiP: ${e.message}") } }
+        pipPlayer = null; pipChannel = null; pipReady = false
+        if (audioOnPip) { audioOnPip = false; mainVolume(1f) }
+        if (animated) w.exit { root.removeView(w) } else root.removeView(w)
+        refreshActiveStates()
+    }
+
+    private fun setPipControl(on: Boolean) {
+        val w = pip ?: return
+        ui.removeCallbacks(pipCtlEnd)
+        if (w.controlling != on) w.setControl(on)
+        if (on) ui.postDelayed(pipCtlEnd, 6000)
+    }
+
+    /** Modo control del PiP: flechas = esquina, OK = intercambiar, Atrás = cerrar; otra tecla sale del modo. */
+    private fun pipControlKey(event: KeyEvent): Boolean {
+        val w = pip ?: return false
+        val k = event.keyCode; val down = event.action == KeyEvent.ACTION_DOWN
+        when (k) {
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                if (down && event.repeatCount == 0) {
+                    val n = w.neighbour(k == KeyEvent.KEYCODE_DPAD_LEFT, k == KeyEvent.KEYCODE_DPAD_RIGHT, k == KeyEvent.KEYCODE_DPAD_UP, k == KeyEvent.KEYCODE_DPAD_DOWN)
+                    if (n != w.corner) { w.place(n, animate = true); Prefs.setPipCorner(this, n) }
+                    setPipControl(true)
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> { if (!down) swapPip(); return true }
+            KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> { if (!down) stopPip(animated = true); return true }
+            // INFO / verde: cambia la talla M <-> S
+            KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_PROG_GREEN -> { if (!down) togglePipSize(); return true }
+        }
+        setPipControl(false)
+        return false
+    }
+
+    /** Intercambiar: el canal del PiP pasa a la pantalla grande y el antiguo principal al PiP cuando haya imagen. */
+    private fun swapPip() {
+        val p = pipChannel ?: return
+        val main = channels.getOrNull(idx) ?: return
+        val k = channels.indexOfFirst { it.id == p.id }
+        if (k < 0) return
+        Log.i(PIP_TAG, "intercambio: ${p.id} a la pantalla grande, ${main.id} al PiP")
+        stopPip(animated = false)
+        pendingPip = main.id
+        zapTo(k)
+    }
+
+    /** Talla M <-> S: se recrea el PiP en el mismo canal (la pista fija se elige al arrancar según la talla). */
+    private fun togglePipSize() {
+        val small = !Prefs.pipSmall(this)
+        Prefs.setPipSmall(this, small)
+        val ch = pipChannel
+        Log.i(PIP_TAG, "talla ${if (small) "S" else "M"}${ch?.let { " (canal ${it.id})" } ?: ""}")
+        if (ch != null) { stopPip(animated = false); startPip(ch) } // el sonido vuelve a la pantalla grande
+        hint.show(if (small) "PiP pequeño (S)" else "PiP normal (M)")
+    }
+
+    private fun togglePipAudio() {
+        val pl = pipPlayer ?: return
+        audioOnPip = !audioOnPip
+        pl.muted = !audioOnPip
+        mainVolume(if (audioOnPip) 0f else 1f)
+        pip?.setAudio(audioOnPip)
+        hint.show(if (audioOnPip) "Sonido en el PiP" else "Sonido en la pantalla grande")
+    }
+
+    private fun mainVolume(v: Float) { if (ottMode) ottP?.muted = v == 0f else try { tv.setStreamVolume(v) } catch (_: Exception) {} }
+
+    /** Elegir canal para el PiP: primero los que Orange da sin DRM (HLS en abierto, los más fiables), luego con DRM. */
+    private fun openPipPicker() {
+        val app = applicationContext
+        val list = channels
+        val cur = channels.getOrNull(idx)?.id
+        Thread {
+            val info = try { OrangeApi(app).channels() } catch (e: Exception) { Log.w(PIP_TAG, "lista OTT: ${e.message}"); emptyMap() }
+            runOnUiThread {
+                if (isDestroyed || panel != null) return@runOnUiThread
+                val o = OptionsView(this, "Canal para PiP")
+                o.closeOnPick = true
+                fun free(ch: Channel) = info[ch.id]?.let { it.sourceType.equals("HLS", true) && it.externalUrl != null } == true
+                // 0.8.8: en orden de número de canal (1 → 999), sin agrupar por DRM; el canal de la pantalla grande no
+                // sale (es el principal: por eso no aparecía Antena 3 cuando estaba en grande)
+                val cands = list.filter { it.id != cur }.sortedWith(compareBy<Channel> { it.lcn ?: Int.MAX_VALUE }.thenBy { it.name })
+                Log.i(PIP_TAG, "lista PiP: ${cands.size} canales (principal $cur), primeros ${cands.take(4).joinToString { "${it.lcn}:${it.id}" }}")
+                for (ch in cands) {
+                    val known = info.isEmpty() || info.containsKey(ch.id)
+                    if (free(ch)) o.row(R.drawable.ic_pip, pipTitle(ch), { "Sin DRM" }) { closePanel(); startPip(ch) }
+                    else o.row(R.drawable.ic_pip, pipTitle(ch), { if (known) "Con DRM" else "Solo IPTV · puede no admitir PiP" }) { closePanel(); startPip(ch) }
+                }
+                if (cands.isEmpty()) o.row(R.drawable.ic_info, "No hay otros canales") { closePanel() }
+                sidePanel(o)
+                o.focusFirst()
+            }
+        }.start()
+    }
+
+    companion object {
+        private const val PERF = "ZapTV-PERF"
+        private const val KEY = "ZapTV-KEY"
+        private const val TRICK_TICK_MS = 250L
+        private const val LIVE_EDGE_MS = 3_000L
+        private const val PIP_TAG = "ZapTV-PIP"
+        private const val TV_STALL_MS = 9_000L
+        private val CORNERS = arrayOf("Arriba izquierda", "Arriba derecha", "Abajo izquierda", "Abajo derecha")
+        private val MEDIA = setOf(
+            KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_REWIND,
+            KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD, KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD,
+            KeyEvent.KEYCODE_MEDIA_STEP_FORWARD, KeyEvent.KEYCODE_MEDIA_STEP_BACKWARD,
+            KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+        private val HANDLED = setOf(
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_CHANNEL_DOWN,
+            KeyEvent.KEYCODE_PROG_YELLOW, KeyEvent.KEYCODE_PROG_RED, KeyEvent.KEYCODE_PROG_BLUE, KeyEvent.KEYCODE_GUIDE,
+            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_PROG_GREEN, KeyEvent.KEYCODE_SETTINGS)
+        /** Teclas conocidas (el resto se registra con la etiqueta ZapTV-KEY para ampliar el mapa). */
+        private val KNOWN = HANDLED + MEDIA + setOf(KeyEvent.KEYCODE_ESCAPE, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_HOME,
+            KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE, KeyEvent.KEYCODE_POWER) +
+            (KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9).toSet()
+    }
+}

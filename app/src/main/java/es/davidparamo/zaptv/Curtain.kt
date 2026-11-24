@@ -1,0 +1,251 @@
+package es.davidparamo.zaptv
+
+import android.animation.ValueAnimator
+import android.content.Context
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.View
+import android.view.animation.LinearInterpolator
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+
+/**
+ * Cortina de carga propia (sustituye al aviso "Cargando…"/"Sintonizando…" y evita que se vea Orange detrás).
+ * Es una vista opaca DENTRO de la ventana del reproductor, encima del TvView/SurfaceView: la ventana sigue siendo
+ * translúcida como en la 0.7.0 (el plano de vídeo hardware y el tunneling no cambian), solo se tapa con una vista.
+ *  - Arranque: degradado oscuro + marca ZapTV (idéntica a la ventana de arranque res/drawable/splash) + barra fina
+ *    indeterminada + "Cargando…" (Inter Bold 11 sp).
+ *  - Cambio de canal: fundido de entrada de 140 ms con el logo del canal; la barra y el texto solo aparecen si el
+ *    canal tarda más de 600 ms.
+ *  - Primer fotograma: fundido de salida de 180 ms y GONE (nada queda sobre el vídeo).
+ * La barra se anima con un único ValueAnimator reutilizado que mueve translationX (sin asignaciones por fotograma).
+ */
+class Curtain(c: Context) : FrameLayout(c) {
+    private val mark = FrameLayout(c)
+    private val logo = ImageView(c).apply { scaleType = ImageView.ScaleType.FIT_CENTER; visibility = GONE }
+    private val name = Ui.text(c, "", 22f, Ui.TEXT, true).apply { gravity = Gravity.CENTER; visibility = GONE }
+    private val track = FrameLayout(c)
+    private val seg = View(c)
+    private val label = Ui.text(c, "Cargando…", 11f, 0xB3FFFFFF.toInt(), true).apply { gravity = Gravity.CENTER }
+    private val loaderBox = LinearLayout(c)
+    private val trackW = c.dp(140)
+    private val segW = c.dp(44)
+    private var token = 0
+    var revealed = false; private set
+    private val showLoader = Runnable { loaderIn() }
+    private val sweep = ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = 1100; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator()
+        addUpdateListener { seg.translationX = -segW + it.animatedFraction * (trackW + segW) }
+    }
+
+    init {
+        background = DitherGradient(intArrayOf(0xFF0E1016.toInt(), 0xFF07080C.toInt(), 0xFF000000.toInt()), floatArrayOf(0f, 0.55f, 1f)) // sin franjas (tramado)
+        isClickable = false; isFocusable = false
+        // marca ZapTV (círculo naranja + cuadrado blanco), mismas medidas que la ventana de arranque
+        mark.addView(View(c).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.ACCENT) } }, LayoutParams(c.dp(72), c.dp(72), Gravity.CENTER))
+        mark.addView(View(c).apply { background = Ui.rounded(Color.WHITE, c.dpf(7f)) }, LayoutParams(c.dp(30), c.dp(30), Gravity.CENTER))
+        addView(mark, LayoutParams(c.dp(72), c.dp(72), Gravity.CENTER))
+        addView(logo, LayoutParams(c.dp(200), c.dp(96), Gravity.CENTER))
+        addView(name, LayoutParams(c.dp(420), LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        track.background = Ui.rounded(0x26FFFFFF, Ui.PILL)
+        track.clipChildren = true
+        seg.background = Ui.rounded(Color.WHITE, Ui.PILL)
+        track.addView(seg, LayoutParams(segW, LayoutParams.MATCH_PARENT))
+        Ui.clipRound(track, 1f)
+        val loader = loaderBox.apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            addView(track, LinearLayout.LayoutParams(trackW, c.dp(2)))
+            addView(label, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(12) })
+        }
+        addView(loader, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply { topMargin = c.dp(120) })
+    }
+
+    /** Arranque de la app: todo visible desde el primer fotograma (sin fundido: continúa la ventana de arranque). */
+    fun startup() {
+        token++
+        revealed = false
+        animate().cancel(); alpha = 1f; visibility = VISIBLE
+        mark.visibility = VISIBLE; mark.alpha = 1f; logo.visibility = GONE; name.visibility = GONE
+        label.text = "Cargando…"
+        loaderBox.alpha = 1f; loaderBox.visibility = VISIBLE; sweepOn()
+    }
+
+    /** Cambio de canal: logo del canal (o su nombre); la barra solo si tarda más de 600 ms. */
+    fun channel(ch: Channel) {
+        val t = ++token
+        revealed = false
+        removeCallbacks(showLoader)
+        val wasVisible = visibility == VISIBLE && alpha > 0.5f
+        animate().cancel(); visibility = VISIBLE
+        if (!wasVisible) { alpha = 0f; animate().alpha(1f).setStartDelay(0).setDuration(140).setInterpolator(Ui.DECEL).start() } else alpha = 1f
+        // la marca deja paso al canal con un fundido cruzado corto
+        if (mark.visibility == VISIBLE) mark.animate().alpha(0f).setStartDelay(0).setDuration(140).withEndAction { mark.visibility = GONE }.start()
+        name.text = ch.name
+        crossIn(name)
+        logo.visibility = GONE
+        ImageCache.get(context, ChannelStore.resolveImage(context, ch.logo), Ui.LOGO_PX) { b ->
+            if (t != token || b == null) return@get
+            logo.setImageBitmap(b); name.visibility = GONE; crossIn(logo)
+        }
+        if (!wasVisible || loaderBox.visibility != VISIBLE) {
+            loaderBox.visibility = INVISIBLE; sweep.cancel()
+            postDelayed(showLoader, 600)
+        }
+        track.visibility = VISIBLE
+        label.text = "Cargando…"
+    }
+
+    private fun crossIn(v: View) {
+        v.visibility = VISIBLE; v.alpha = 0f; v.translationY = context.dpf(8f)
+        v.animate().alpha(1f).translationY(0f).setStartDelay(0).setDuration(160).setInterpolator(Ui.DECEL).start()
+    }
+
+    private fun loaderIn() {
+        if (revealed) return
+        loaderBox.visibility = VISIBLE; loaderBox.alpha = 0f; loaderBox.translationY = context.dpf(6f)
+        loaderBox.animate().alpha(1f).translationY(0f).setStartDelay(0).setDuration(160).setInterpolator(Ui.DECEL).start()
+        sweepOn()
+    }
+
+    private fun sweepOn() { if (!sweep.isStarted) sweep.start() }
+
+    /** Error o aviso (sin derechos, sin señal, sin sesión): la barra se para y queda el mensaje. */
+    fun message(msg: String) {
+        removeCallbacks(showLoader)
+        if (visibility != VISIBLE) { visibility = VISIBLE; alpha = 0f; animate().alpha(1f).setStartDelay(0).setDuration(140).start() }
+        sweep.cancel()
+        track.visibility = INVISIBLE
+        loaderBox.visibility = VISIBLE; loaderBox.alpha = 1f
+        if (label.text.toString() != msg) {
+            label.animate().cancel()
+            label.animate().alpha(0f).setStartDelay(0).setDuration(70).withEndAction { label.text = msg; label.animate().alpha(1f).setDuration(120).start() }.start()
+        }
+        label.maxWidth = context.dp(560); label.maxLines = 3
+    }
+
+    /** Primer fotograma: fuera la cortina (180 ms) y GONE. */
+    fun reveal() {
+        if (revealed) return
+        revealed = true
+        token++
+        removeCallbacks(showLoader)
+        animate().cancel()
+        animate().alpha(0f).setStartDelay(0).setDuration(180).setInterpolator(Ui.FOSI).withEndAction {
+            visibility = GONE; sweep.cancel(); track.visibility = VISIBLE; label.text = "Cargando…"
+        }.start()
+    }
+
+    override fun onDetachedFromWindow() { sweep.cancel(); super.onDetachedFromWindow() }
+}
+
+/**
+ * Indicador premium de pausa / avance / retroceso (teclas multimedia): píldora centrada abajo con icono Material,
+ * texto con cifras tabulares ("−1:20", "En directo") y barra fina con la posición dentro de la ventana de timeshift.
+ * Entra con desplazamiento + alfa (160 ms) y sale sola a los 2,2 s (en pausa se queda).
+ */
+class SeekOsd(c: Context) : LinearLayout(c) {
+    private val icon = ImageView(c)
+    private val text = Ui.text(c, "", 15f, Ui.TEXT, true)
+    private val bar = Ui.Progress(c, 3)
+    private val hide = Runnable { out() }
+    private var lastIcon = 0
+
+    init {
+        orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        setPadding(c.dp(18), c.dp(10), c.dp(22), c.dp(10))
+        background = Ui.rounded(0xCC0B0C12.toInt(), Ui.PILL, 0x33FFFFFF, c.dp(1))
+        elevation = c.dpf(10f); Ui.shadow(this)
+        addView(icon, LayoutParams(c.dp(24), c.dp(24)))
+        addView(text, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { leftMargin = c.dp(10) })
+        addView(bar, LayoutParams(c.dp(180), c.dp(3)).apply { leftMargin = c.dp(16) })
+        visibility = GONE
+    }
+
+    /** Aviso de carga en curso ("Cargando desde el principio…"): se quita con [doneLoading] al primer fotograma o
+     *  pasa a error a los [LOADING_TIMEOUT_MS] (antes se quedaba fijo para siempre si no llegaba el aviso de listo). */
+    var loading = false; private set
+    private var loadingFail = ""
+    private val loadingTimeout = Runnable { if (loading) { loading = false; show(R.drawable.ic_info, loadingFail, null, false) } }
+
+    fun showLoading(iconRes: Int, msg: String, failMsg: String) {
+        show(iconRes, msg, null, sticky = true)
+        loading = true; loadingFail = failMsg
+        removeCallbacks(loadingTimeout); postDelayed(loadingTimeout, LOADING_TIMEOUT_MS)
+    }
+
+    /** Primer fotograma o error: fuera el aviso de carga (si sigue siendo el de carga). */
+    fun doneLoading() {
+        removeCallbacks(loadingTimeout)
+        if (!loading) return
+        loading = false
+        out()
+    }
+
+    /** [fraction] = posición en la ventana (1 = directo) o null si no se conoce. */
+    fun show(iconRes: Int, msg: String, fraction: Float?, sticky: Boolean, crossfade: Boolean = true) {
+        removeCallbacks(hide)
+        if (loading) { loading = false; removeCallbacks(loadingTimeout) }
+        val res = osdIcon(iconRes)
+        if (res != lastIcon) { lastIcon = res; icon.setImageDrawable(context.getDrawable(res)?.mutate()?.apply { setTint(Color.WHITE) }) }
+        if (crossfade && visibility == VISIBLE && alpha > 0.9f && text.text.toString() != msg) {
+            text.animate().cancel(); text.alpha = 0.35f
+            text.animate().alpha(1f).setStartDelay(0).setDuration(110).start()
+        }
+        text.text = msg
+        bar.visibility = if (fraction != null) VISIBLE else GONE
+        fraction?.let { bar.set(it) }
+        if (visibility != VISIBLE || alpha < 1f) {
+            animate().cancel(); visibility = VISIBLE; alpha = 0f; translationY = context.dpf(12f); scaleX = 0.96f; scaleY = 0.96f
+            animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setStartDelay(0).setDuration(170).setInterpolator(Ui.DECEL).start()
+        }
+        if (!sticky) postDelayed(hide, 2200)
+    }
+
+    fun out() {
+        removeCallbacks(hide)
+        loading = false; removeCallbacks(loadingTimeout)
+        if (visibility != VISIBLE) return
+        animate().cancel()
+        animate().alpha(0f).translationY(context.dpf(8f)).setStartDelay(0).setDuration(120).setInterpolator(Ui.FOSI).withEndAction { visibility = GONE }.start()
+    }
+
+    val showing get() = visibility == VISIBLE && alpha > 0f
+
+    companion object {
+        const val LOADING_TIMEOUT_MS = 15_000L
+        /** Iconos de los avisos (24 dp): versión Material Symbols de tamaño óptico 24 (trazo pensado para 24 dp, nítido)
+         *  en vez de la de 40 reducida, que a 24 dp quedaba fina y borrosa. */
+        fun osdIcon(r: Int): Int = when (r) {
+            R.drawable.ic_restart -> R.drawable.ic_osd_restart
+            R.drawable.ic_history -> R.drawable.ic_osd_history
+            R.drawable.ic_play -> R.drawable.ic_osd_play
+            R.drawable.ic_pause -> R.drawable.ic_osd_pause
+            R.drawable.ic_ff -> R.drawable.ic_osd_ff
+            R.drawable.ic_rew -> R.drawable.ic_osd_rew
+            R.drawable.ic_live -> R.drawable.ic_osd_live
+            else -> r
+        }
+    }
+}
+
+/** Aviso sutil centrado abajo (p. ej. "Para salir de ZapTV, pulsa Inicio"): aparece y se va solo. */
+class HintPill(c: Context) : TextView(c) {
+    private val hide = Runnable { animate().alpha(0f).setStartDelay(0).setDuration(140).withEndAction { visibility = GONE }.start() }
+    init {
+        textSize = 12f; typeface = Ui.font(c, true); fontFeatureSettings = Ui.TNUM; includeFontPadding = false
+        setTextColor(0xE6FFFFFF.toInt())
+        setPadding(c.dp(16), c.dp(8), c.dp(16), c.dp(8))
+        background = Ui.rounded(0xB3000000.toInt(), Ui.PILL)
+        visibility = GONE
+    }
+    fun show(msg: String, ms: Long = 2200) {
+        removeCallbacks(hide)
+        text = msg
+        animate().cancel(); visibility = VISIBLE; alpha = 0f; translationY = context.dpf(8f)
+        animate().alpha(1f).translationY(0f).setStartDelay(0).setDuration(160).setInterpolator(Ui.DECEL).start()
+        postDelayed(hide, ms)
+    }
+}
