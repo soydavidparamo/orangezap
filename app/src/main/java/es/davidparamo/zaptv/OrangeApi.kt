@@ -316,4 +316,42 @@ class OrangeApi(context: Context) {
             return body
         } finally { conn.disconnect() }
     }
+
+    // ---------------- 0.8.16: sonda VOD (solo lectura) ----------------
+    /**
+     * Prueba de solo lectura del catálogo bajo demanda con la sesión PROPIA de OrangeZap (cookie de su login y su
+     * dispositivo SmartTV_Android): GetUnifiedList de una categoría (como get_category_list del addon) y un nivel de
+     * subcategorías. No reproduce, no alquila, no compra. Registra en ZapTV-VOD un resumen sin datos personales.
+     */
+    fun vodProbe(rootIds: List<String>) {
+        val T = "ZapTV-VOD"
+        for (id in rootIds) {
+            try {
+                val t0 = System.currentTimeMillis()
+                val arr = getJson(API_RTV + "GetUnifiedList?client=json&external_category_id=${enc(id)}&statuses=published&definitions=SD;HD", "VOD $id").optJSONArray("response") ?: JSONArray()
+                val byT = HashMap<String, Int>(); var subs = 0; var withImg = 0
+                val sample = ArrayList<String>(); val heads = ArrayList<Pair<String, String>>()
+                for (i in 0 until arr.length()) {
+                    val d = arr.optJSONObject(i) ?: continue
+                    val tpl = d.optString("template"); byT[tpl] = (byT[tpl] ?: 0) + 1
+                    val name = when (tpl) { "SeriesFolder" -> d.optJSONObject("tvShowSeries")?.optString("name") ?: ""; else -> d.optString("name") }
+                    if (tpl == "Heading" || tpl == "Members") heads += d.optString("externalId") to name
+                    val att = (if (tpl == "SeriesFolder") d.optJSONObject("tvShowSeries")?.optJSONArray("attachments") else d.optJSONArray("attachments"))
+                    if (att != null && att.length() > 0) withImg++
+                    val sg = d.optJSONArray("securityGroups"); if (sg != null && sg.length() > 0) subs++
+                    if (sample.size < 6 && tpl != "Heading" && tpl != "Members") sample += "$tpl:«$name»${d.optString("contentProvider").takeIf { it.isNotBlank() }?.let { " [$it]" } ?: ""}"
+                }
+                Log.i(T, "categoría $id: ${arr.length()} elementos en ${System.currentTimeMillis() - t0} ms · tipos=$byT · con carátula=$withImg · con securityGroups=$subs")
+                if (sample.isNotEmpty()) Log.i(T, "  ejemplos: ${sample.joinToString(" | ")}")
+                if (heads.isNotEmpty()) Log.i(T, "  subcategorías: ${heads.take(12).joinToString(" | ") { "${it.first}=«${it.second}»" }}")
+                heads.take(3).forEach { (hid, hname) ->
+                    try {
+                        val a2 = getJson(API_RTV + "GetUnifiedList?client=json&external_category_id=${enc(hid)}&statuses=published&definitions=SD;HD", "VOD $hid").optJSONArray("response") ?: JSONArray()
+                        val names = (0 until minOf(a2.length(), 4)).mapNotNull { j -> a2.optJSONObject(j)?.let { it.optString("template") + ":«" + (it.optJSONObject("tvShowSeries")?.optString("name") ?: it.optString("name")) + "»" } }
+                        Log.i(T, "  · $hid «$hname»: ${a2.length()} elementos · ${names.joinToString(" | ")}")
+                    } catch (e: Exception) { Log.w(T, "  · $hid: ${e.message}") }
+                }
+            } catch (e: Exception) { Log.w(T, "categoría $id: ${e.javaClass.simpleName}: ${e.message}") }
+        }
+    }
 }

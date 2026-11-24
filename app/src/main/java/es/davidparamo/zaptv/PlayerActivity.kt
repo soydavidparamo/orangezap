@@ -289,6 +289,8 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             // PiP de prueba: si el canal pedido ya está en grande, se abre al momento; si no, al primer fotograma
             if (!i.hasExtra("channelId") && videoOk) channels.firstOrNull { it.id == id }?.let { ui.postDelayed({ startPip(it) }, 300) } else pendingPip = id
         }
+        // 0.8.16: sonda VOD de solo lectura (adb: --es vodProbe "TVPLAY_14028,SKY_10016")
+        i.getStringExtra("vodProbe")?.let { ids -> Thread { try { OrangeApi(applicationContext).vodProbe(ids.split(',').map { it.trim() }.filter { it.isNotEmpty() }) } catch (e: Exception) { Log.w("ZapTV-VOD", "sonda: ${e.message}") } }.start(); return }
         if (i.getBooleanExtra("pipClose", false)) { stopPip(animated = true); return }
         if (i.getBooleanExtra("pipSwap", false)) { swapPip(); return }
         // talla de prueba: --es pipSize S|M (lo mismo que INFO/verde en modo control del PiP)
