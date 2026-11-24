@@ -31,6 +31,8 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
     private var videoId = ""
     private var paused = false
     private var resumeAt = 0L
+    /** Fallo al iniciar el decodificador en túnel: un reintento sin túnel (decodificador seguro normal). */
+    private var noTunnel = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -60,7 +62,7 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
     override fun onStart() {
         super.onStart()
         ZapState.frontStart()
-        val p = OttPlayer(this, surface, this)
+        val p = OttPlayer(this, surface, this, tunneling = !noTunnel)
         player = p
         Log.i(VodActivity.TAG, "reproducir VOD $videoId «${title.text}»")
         p.playVod(videoId, intent.getStringArrayListExtra("svc") ?: emptyList())
@@ -100,6 +102,14 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
     override fun onOttError(msg: String) {
         val m = OrangeApi(this).clean(msg.removePrefix(OttPlayer.SOURCE_PREFIX))
         Log.w(VodActivity.TAG, "VOD $videoId: error de reproducción: $m")
+        if (m.contains("DECODER", true) && !noTunnel) {
+            noTunnel = true
+            Log.i(VodActivity.TAG, "VOD $videoId: reintento sin túnel")
+            center.text = "Cargando…"
+            player?.dispose(); player = null
+            ui.postDelayed({ if (player == null && !isFinishing) { val p = OttPlayer(this, surface, this, tunneling = false); player = p; p.playVod(videoId, intent.getStringArrayListExtra("svc") ?: emptyList()); ui.post(tick) } }, 1500)
+            return
+        }
         val why = when {
             m.contains("ticket", true) -> "Orange no ha concedido el visionado de este título (sin ticket de reproducción)."
             else -> m

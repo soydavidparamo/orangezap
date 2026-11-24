@@ -126,7 +126,7 @@ class VodActivity : Activity() {
                     val l = api.vodList(r)
                     val h = l.filter { it.kind == 'H' }
                     if (section == 'D') heads += h.filter { SPORT.containsMatchIn(it.title) }
-                    else if (h.isNotEmpty()) heads += h else if (l.isNotEmpty()) heads += VodItem('H', r, sectionName(section))
+                    else if (h.isNotEmpty()) heads += h else if (l.isNotEmpty()) heads += VodItem('H', r, when (r) { "SKY_10035" -> "Series infantiles"; "SKY_10038" -> "Series documentales"; else -> sectionName(section) })
                 }
             } catch (e: Exception) { Log.w(TAG, "raíces ${roots()}: ${e.message}"); ui.post { status.text = "No se pudo cargar el catálogo: ${e.message}" }; return@execute }
             Log.i(TAG, "sección ${sectionName(section)}: ${heads.size} filas (${heads.take(12).joinToString { it.title }}) en ${System.currentTimeMillis() - t0} ms")
