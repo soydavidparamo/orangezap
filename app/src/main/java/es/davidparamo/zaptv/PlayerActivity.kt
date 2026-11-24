@@ -865,7 +865,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         Log.i(KEY, "fuente OTT lista (ventana ${ottP?.windowMs()?.div(1000)} s): aplico acción $a")
         val sp = pendingTrick; pendingTrick = 0
         when {
-            sp != 0 -> { trickPress(Integer.signum(sp)); if (trick != 0) { trick = sp; showTrick(true) } }
+            sp != 0 -> if (canShift()) { beginTrick(); trick = sp; Log.i(KEY, "velocidad x$trick (pulsada durante la carga)"); showTrick(true) } else trickPress(Integer.signum(sp))
             a == 1 -> togglePause()
             a == 3 -> showPosition(R.drawable.ic_play) // play pulsado durante la carga: x1 en directo
             a == 2 -> trickPress(1)
@@ -888,6 +888,12 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             else -> 2 * dir
         }
         if (trick == 0) beginTrick()
+        else if (ottMode) ottP?.let { o ->
+            // 0.8.15: cambio de velocidad continuo: se sigue desde la imagen que se ve, sin re-seek al objetivo adelantado
+            val real = o.positionMs()
+            if (Math.abs(trickPos - real) > 1_000) Log.i(KEY, "cambio de velocidad: objetivo ${trickPos} -> imagen ${real} (${(real - trickPos) / 1000} s)")
+            trickPos = real
+        }
         trick = next
         Log.i(KEY, "velocidad x$trick")
         showTrick(true)
@@ -930,11 +936,17 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     private fun stepTrick() {
         val d = trick * TRICK_TICK_MS
         trickTicks++
-        trickWall = (trickWall + d).coerceAtMost(System.currentTimeMillis())
         if (ottMode) {
             val o = ottP ?: return endTrick(resume = true)
             val live = o.livePositionMs()
-            val t = trickPos + d
+            // 0.8.15: el objetivo no se adelanta más de ~2 pasos a la imagen (antes llegaba a ir 30 s por delante y, al
+            // cambiar de velocidad o al soltar, la imagen pegaba un salto); la hora sale de la imagen y nunca vuelve atrás.
+            val real = o.positionMs()
+            val lead = (trickPos - real) * Integer.signum(trick)
+            val maxLead = maxOf(3_000L, 2 * Math.abs(d))
+            val t = if (lead > maxLead) trickPos else trickPos + d
+            val w = o.wallClockOf(real).coerceAtMost(System.currentTimeMillis())
+            trickWall = if (trick < 0) minOf(trickWall, w) else maxOf(trickWall, w)
             if (trickTicks % 4 == 1) Log.i(KEY, "trick OTT x$trick objetivo=$t real=${o.positionMs()} reloj=${o.wallClockOf(o.positionMs())} directo=$live ventana=${o.windowMs()} startover=${o.startOver != null} u7d=${u7d != null}")
             val cu = u7d
             if (cu != null) {
@@ -943,7 +955,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
                 when {
                     trick > 0 && t >= hi - 2_000 -> { trickPos = (hi - 2_000).coerceAtLeast(lo); endTrick(resume = true); o.seekTo(trickPos); return }
                     trick < 0 && t <= lo -> { trickPos = lo; endTrick(resume = true); o.seekTo(lo); return }
-                    else -> { trickPos = t; o.trickSeek(t) }
+                    else -> { if (t != trickPos) { trickPos = t; o.trickSeek(t) } }
                 }
                 showTrick(false); return
             }
@@ -954,9 +966,10 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
                     if (o.startOver == null && startOverAt(channels.getOrNull(idx), o.wallClockOf(0) - 1000, trick, seekWall = trickWall.coerceAtMost(o.wallClockOf(0) - 1000))) return
                     trickPos = 0; o.trickSeek(0); endTrick(resume = true); return
                 }
-                else -> { trickPos = t; o.trickSeek(t) }
+                else -> { if (t != trickPos) { trickPos = t; o.trickSeek(t) } }
             }
         } else {
+            trickWall = (trickWall + d).coerceAtMost(System.currentTimeMillis())
             val now = System.currentTimeMillis()
             // inicio de la ventana: el que diga el input si es plausible y anterior a la posición; si no, 2 h atrás
             // (el input recorta solo: si timeShiftSeekTo cae fuera, el siguiente tsCurrent lo dirá)
@@ -1463,10 +1476,17 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     }
 
     /** Pastilla 28-1002 en y=800 px de 1080 (y=54 dentro del marco 28-933): margen inferior 214 px = 107 dp; si no, 72 dp. */
+    private var pillFixed = false
     private fun pillOverLiveShift(on: Boolean) {
+        // 0.8.15 (David): posición ABSOLUTA del Figma 28-933: x=874 px (437 dp) desde la izquierda, y=800 px de 1080
+        // (107 dp sobre el borde inferior), caja de 152x66 px (76x33 dp). No sigue al tirador ni se recentra por el texto.
         val lp = seekOsd.layoutParams as FrameLayout.LayoutParams
-        val m = dp(if (on) 107 else 72)
-        if (lp.bottomMargin != m) { lp.bottomMargin = m; seekOsd.layoutParams = lp }
+        if (pillFixed == on) return
+        pillFixed = on
+        if (on) { lp.gravity = Gravity.BOTTOM or Gravity.START; lp.leftMargin = dp(437); lp.bottomMargin = dp(107); lp.width = ViewGroup.LayoutParams.WRAP_CONTENT; lp.height = dp(33) }
+        else { lp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; lp.leftMargin = 0; lp.bottomMargin = dp(72); lp.width = ViewGroup.LayoutParams.WRAP_CONTENT; lp.height = ViewGroup.LayoutParams.WRAP_CONTENT }
+        seekOsd.setFixed(on)
+        seekOsd.layoutParams = lp
         // subtítulos propios (OTT) por encima de la pastilla mientras está el marco 28-933 (antes los tapaba)
         val sl = subs.layoutParams as FrameLayout.LayoutParams
         val sm = dp(if (on) 148 else 56)

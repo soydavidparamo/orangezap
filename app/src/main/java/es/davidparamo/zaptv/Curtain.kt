@@ -189,13 +189,24 @@ class SeekOsd(c: Context) : LinearLayout(c) {
      * texto Inter Bold 28 px (14 sp). Sin barra de progreso ni nada más (petición de David).
      */
     var compactWhen: () -> Boolean = { false }
+    /** 0.8.15: caja fija del Figma 28-1002 dentro del marco 28-933 (ancho fijo, contenido centrado): no se mueve ni
+     *  cambia de ancho al pasar de x2 a x4 o a la pausa; solo cambia el texto. */
+    private var fixed = false
+    fun setFixed(on: Boolean) {
+        if (fixed == on) return
+        fixed = on; compactNow = null
+        gravity = if (on) Gravity.CENTER else Gravity.CENTER_VERTICAL
+        minimumWidth = if (on) context.dp(76) else 0 // borde izquierdo fijo; un texto largo ("En directo") crece a la derecha
+        applyStyle(compactWhen())
+    }
     private var compactNow: Boolean? = null
     private fun applyStyle(compact: Boolean) {
         if (compactNow == compact) return
         compactNow = compact
         val c = context
         if (compact) {
-            setPadding(c.dp(20), c.dp(8), c.dp(20), c.dp(8))
+            val h = if (fixed) c.dp(12) else c.dp(20)
+            setPadding(h, c.dp(8), h, c.dp(8))
             background = Ui.rounded(0x99000000.toInt(), Ui.PILL, Color.WHITE, c.dpf(0.5f).toInt().coerceAtLeast(1))
             icon.layoutParams = LayoutParams(c.dp(16), c.dp(16))
             text.textSize = 14f; text.setTextColor(Ui.TEXT)
