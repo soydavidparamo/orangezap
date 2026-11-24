@@ -70,6 +70,8 @@ object DrmInfo {
 class OttPlayer(context: Context, private val surface: android.view.View, private val listener: Listener, private val tunneling: Boolean = true,
                 muted: Boolean = false, private val pip: Boolean = false) {
     companion object {
+        /** 0.8.12: PiP no seguro con decodificador software primero (pantalla verde por memoria de nexus). */
+        const val PIP_SOFTWARE_FIRST = true
         // Por defecto en Media3 1.4.1: 50000 / 50000 / 2500 / 5000 ms, prioritizeTimeOverSize=false; offset del manifiesto.
         // 0.8.8: arranque directo en la pista máxima con algo más de colchón (antes 30000/50000/3000/6000)
         const val MIN_BUFFER_MS = 40_000
@@ -359,6 +361,15 @@ class OttPlayer(context: Context, private val surface: android.view.View, privat
         // 0.8.10: el PiP configura el decodificador al tamaño de SU pista (KEY_MAX_WIDTH/HEIGHT y búfer de entrada), no al
         // de la mayor del manifiesto (1080p): menos memoria de dispositivo al reservarlo (BERR_OUT_OF_DEVICE_MEMORY en nexus).
         val rf = (if (pip) PipRenderersFactory(c, tag, id) else androidx.media3.exoplayer.DefaultRenderersFactory(c)).setEnableDecoderFallback(true)
+        // 0.8.12 (pantalla verde): el PiP no seguro usa PRIMERO el decodificador software (c2.android.avc.decoder, 8
+        // instancias, sin memoria de vídeo de nexus). Su pista es como mucho 854x480, asumible por la CPU, y así no
+        // compite con el principal por la memoria del dispositivo (BERR_OUT_OF_DEVICE_MEMORY en nexus_dtu dejaba el
+        // principal en verde con La 1 UHD en el PiP). Si el software falla, Media3 pasa al hardware (fallback activo).
+        if (pip && pipNonSecure && PIP_SOFTWARE_FIRST) rf.setMediaCodecSelector { mime, secureDec, tunnelingDec ->
+            val l = androidx.media3.exoplayer.mediacodec.MediaCodecUtil.getDecoderInfos(mime, secureDec, tunnelingDec)
+            if (!mime.startsWith("video/") || secureDec) l
+            else l.sortedBy { if (it.softwareOnly || it.name.startsWith("c2.android.") || it.name.startsWith("OMX.google.")) 0 else 1 }
+        }
         if (pip && this.drm && !pipNonSecure) rf.setMediaCodecSelector { mime, _, tunnelingDec ->
             val secure = androidx.media3.exoplayer.mediacodec.MediaCodecUtil.getDecoderInfos(mime, true, tunnelingDec)
             if (mime.startsWith("video/") && secure.isNotEmpty()) secure

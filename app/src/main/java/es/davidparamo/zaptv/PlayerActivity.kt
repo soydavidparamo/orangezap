@@ -80,6 +80,8 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     /** IPTV con reason 9 (CAS sin derechos) repetido: el canal se reproduce por su emisión OTT de forma transparente. */
     private var casOtt = false
     private var casRetries = 0
+    /** 0.8.12: canales UHD con reason 9 tras tener imagen: se mantiene IPTV (comportamiento de la app de Orange). */
+    private val UHD_KEEP_IPTV_ON_CAS = true
     /** Pista de audio por defecto del canal actual (la elegida al sintonizar): el botón de audio se marca si cambia. */
     private var defaultAudio: String? = null
     private var lastOttZap = 0L
@@ -388,6 +390,14 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     /** CAS sin derechos en IPTV: 1 reintento del tune; después la emisión OTT del mismo canal (o su variante HD). */
     private fun onCasDenied() {
         val ch = channels.getOrNull(idx) ?: return
+        // 0.8.12 (Tarea 5): la app de Orange IGNORA reason 9 (TvViewPlayer.getStatusFromReason no lo trata y su paso a
+        // OTT solo salta con reason 2, señal débil). En La 1 UHD el input da ~10 s de imagen y luego reason 9, y el
+        // timeshift sigue avanzando: el flujo no se corta. Si el canal UHD YA tenía imagen, se hace como Orange: se
+        // mantiene IPTV (UHD) sin re-tune ni OTT. Si nunca tuvo imagen, sigue el camino de siempre (re-tune y OTT).
+        if (UHD_KEEP_IPTV_ON_CAS && ch.name.contains("UHD", true) && videoOk) {
+            Log.i("ZapTV", "CAS reason 9 en ${ch.id} ${ch.name} con imagen previa: se mantiene IPTV UHD (como la app de Orange), sin OTT")
+            return
+        }
         // la imagen ya se ha perdido (La 1 UHD da ~8 s de imagen y luego reason 9): sin esto el reintento no se hacía
         denied = true; videoOk = false; ui.removeCallbacks(watchdog); ui.removeCallbacks(tvStall)
         if (casRetries < 1) {
