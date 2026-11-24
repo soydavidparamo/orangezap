@@ -12,6 +12,7 @@ data class Channel(
     val favorite: Boolean,
     val logo: String? = null, // ruta relativa (se resuelve con imageBase) o URL https completa
     val source: String? = null, // channel_v2.source_type: "IP" (multicast IPTV) | "MPEGDash" | "HLS" (OTT)
+    val orangeLcn: Int? = null, // 0.8.14: número de Orange cuando OrangeZap lo renumera (se guarda este, no el propio)
 ) {
     val usable get() = id.isNotBlank()
     /** OTT: el input de Sagemcom no lo reproduce; solo la app de Orange (su sesión y DRM). */
@@ -61,6 +62,17 @@ object ChannelStore {
         }
     }
 
+    /**
+     * 0.8.14 (David): numeración propia de OrangeZap, solo en la app (no cambia la de Orange ni el fichero):
+     * La Séptima → 7, Telemadrid → 8, LaOtra → 9, Déjate de historias TV → 10. Por nombre normalizado.
+     */
+    private val OWN_LCN = mapOf("laseptima" to 7, "telemadrid" to 8, "telemadridhd" to 8, "laotra" to 9, "dejatedehistoriastv" to 10, "dejatedehistorias" to 10)
+
+    fun normName(n: String): String =
+        java.text.Normalizer.normalize(n, java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase().replace(Regex("[^a-z0-9]"), "")
+
+    fun renumber(name: String, lcn: Int?): Int? = OWN_LCN[normName(name)] ?: lcn
+
     fun parse(text: String): List<Channel> {
         val arr: JSONArray = JSONObject(text).optJSONArray("channels") ?: return emptyList()
         val out = ArrayList<Channel>()
@@ -69,7 +81,8 @@ object ChannelStore {
             out += Channel(
                 id = o.optString("id", "").trim(),
                 name = o.optString("name", "?"),
-                lcn = if (o.has("lcn") && !o.isNull("lcn")) o.optInt("lcn") else null,
+                lcn = renumber(o.optString("name", ""), if (o.has("lcn") && !o.isNull("lcn")) o.optInt("lcn") else null),
+                orangeLcn = if (o.has("lcn") && !o.isNull("lcn")) o.optInt("lcn") else null,
                 favorite = o.optBoolean("favorite", false),
                 logo = o.optString("logo", "").ifBlank { null },
                 source = o.optString("source", "").ifBlank { null },
@@ -110,7 +123,7 @@ object ChannelStore {
             arr.put(JSONObject().apply {
                 put("id", ch.id)
                 put("name", ch.name)
-                if (ch.lcn != null) put("lcn", ch.lcn)
+                (ch.orangeLcn ?: ch.lcn)?.let { put("lcn", it) } // la numeración de Orange no se toca en el fichero
                 put("favorite", ch.favorite)
                 if (ch.logo != null) put("logo", ch.logo)
                 if (ch.source != null) put("source", ch.source) // 0.8.0 y anteriores lo perdían al guardar: los OTT pasaban a "IPTV"

@@ -61,6 +61,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     private lateinit var clockBox: FrameLayout
     private lateinit var curtain: Curtain
     private lateinit var seekOsd: SeekOsd
+    private lateinit var liveShiftView: LiveShiftView
     private lateinit var hint: HintPill
     private lateinit var subs: TextView
     private var panel: View? = null
@@ -210,6 +211,9 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         root.addView(status, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(0, dp(28), dp(40), 0) })
         seekOsd = SeekOsd(this)
         seekOsd.compactWhen = { u7d == null } // 0.8.13: en directo, solo la pastilla del Figma 28-1002
+        // 0.8.14: diferido en directo con el marco del Figma 28-933 (358 px anclado abajo, sobresale 24 px = 12 dp)
+        liveShiftView = LiveShiftView(this)
+        root.addView(liveShiftView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(179), Gravity.BOTTOM).apply { bottomMargin = -dp(12) })
         root.addView(seekOsd, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(72) })
         // la pastilla de velocidad/posición nunca tapa la miniguía, la barra o el banner: se coloca por encima
         root.viewTreeObserver.addOnGlobalLayoutListener { liftOsd() }
@@ -1301,14 +1305,14 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         shiftOtt = !ch.ott // al volver al directo: IPTV (TvView) si el canal es IPTV
         casOtt = false; videoOk = false; ottRetries = 1 // sin reintento genérico: si falla se avisa y se vuelve al directo
         u7d = p; u7dSeekPending = true
-        banner.liveShift = false; shiftProg = null
+        banner.liveShift = false; shiftProg = null; liveShiftView.hideNow(); pillOverLiveShift(false)
         banner.catchup = ch.id to p
         curtain.channel(ch)
         playOtt(ch, pid)
         seekOsd.showLoading(R.drawable.ic_history, "Últimos 7 días · ${CatchupStore.dayShort(p.startMs)} ${Ui.hm(p.startMs)} · ${p.title}", "Este programa no está disponible en Últimos 7 días")
     }
 
-    private fun clearCatchup() { u7d = null; u7dSeekPending = false; banner.catchup = null; banner.liveShift = false; shiftProg = null }
+    private fun clearCatchup() { liveShiftView.hideNow(); pillOverLiveShift(false); u7d = null; u7dSeekPending = false; banner.catchup = null; banner.liveShift = false; shiftProg = null }
 
     // ---- 0.8.12: directo en pausa / retroceso / avance con la interfaz de U7D (Figma 28-933) ----
     /** Programa del directo en diferido que muestra la barra U7D (el que se emitía en la posición de reproducción). */
@@ -1347,14 +1351,25 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         // 0.8.13 (David): en directo en pausa/retroceso SOLO la pastilla del Figma 28-1002 (SeekOsd compacta): ni barra
         // U7D, ni cabecera, ni progreso. El banner, si estaba a la vista, se quita.
         if (banner.visibility == View.VISIBLE && why != "tick") banner.hideNow()
-        if (why != "tick") Log.i(KEY, "diferido en directo: solo pastilla ($why) ${p.title} pos=${Ui.hm(wall)} trick=x$trick paused=$paused ott=$ottMode")
+        liveShiftView.bind(ch.lcn, ch.name, p.title, p.startMs, p.endMs, wall)
+        liveShiftView.showNow(); pillOverLiveShift(true)
+        if (why != "tick") Log.i(KEY, "diferido en directo: marco 28-933 + pastilla ($why) ${p.title} pos=${Ui.hm(wall)} trick=x$trick paused=$paused ott=$ottMode")
     }
 
     /** Vuelta a x1 o al directo: la barra se queda 3 s y el banner vuelve a ser el normal en la siguiente apertura. */
     private fun endLiveShiftBar(why: String) {
         if (shiftProg == null || u7d != null) return
         shiftProg = null
+        liveShiftView.hideAfter(3000)
+        ui.postDelayed({ if (shiftProg == null) pillOverLiveShift(false) }, 3600)
         Log.i(KEY, "diferido en directo: fin ($why)")
+    }
+
+    /** Pastilla 28-1002 en y=800 px de 1080 (y=54 dentro del marco 28-933): margen inferior 214 px = 107 dp; si no, 72 dp. */
+    private fun pillOverLiveShift(on: Boolean) {
+        val lp = seekOsd.layoutParams as FrameLayout.LayoutParams
+        val m = dp(if (on) 107 else 72)
+        if (lp.bottomMargin != m) { lp.bottomMargin = m; seekOsd.layoutParams = lp }
     }
 
     /** Fin de U7D (Atrás, "Volver al directo", final del programa o error): directo del mismo canal. */
