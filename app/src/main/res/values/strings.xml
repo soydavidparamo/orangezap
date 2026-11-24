@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">ZapTV</string>
-    <string name="a11y_label">ZapTV (tecla de zapping)</string>
+    <string name="app_name">OrangeZap</string>
+    <string name="a11y_label">OrangeZap (tecla de zapping)</string>
     <string name="a11y_desc">Detecta cuándo Orange TV está en primer plano y escucha una tecla del mando para mostrar la barra de canales. No lee el contenido de la pantalla.</string>
-    <string name="notif_channel">ZapTV</string>
-    <string name="notif_title">ZapTV activo</string>
+    <string name="notif_channel">OrangeZap</string>
+    <string name="notif_title">OrangeZap activo</string>
     <string name="notif_text">Barra de canales lista</string>
 </resources>

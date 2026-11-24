@@ -27,7 +27,7 @@ object OverlayController {
         if (isShowing) return true
         if (!force && !Prefs.overlayEnabled(c)) return false
         if (!canDraw(c)) {
-            Toast.makeText(c, "ZapTV: falta el permiso de superposición", Toast.LENGTH_LONG).show()
+            Toast.makeText(c, "OrangeZap: falta el permiso de superposición", Toast.LENGTH_LONG).show()
             return false
         }
         val t0 = android.os.SystemClock.elapsedRealtime()
@@ -59,7 +59,7 @@ object OverlayController {
             true
         } catch (e: Exception) {
             android.util.Log.e("ZapTV", "guide.addView fallo", e)
-            Toast.makeText(c, "ZapTV: no se pudo mostrar la miniguía", Toast.LENGTH_LONG).show()
+            Toast.makeText(c, "OrangeZap: no se pudo mostrar la miniguía", Toast.LENGTH_LONG).show()
             false
         }
     }

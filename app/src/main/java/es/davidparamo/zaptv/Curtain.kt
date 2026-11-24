@@ -16,7 +16,7 @@ import android.widget.TextView
  * Cortina de carga propia (sustituye al aviso "Cargando…"/"Sintonizando…" y evita que se vea Orange detrás).
  * Es una vista opaca DENTRO de la ventana del reproductor, encima del TvView/SurfaceView: la ventana sigue siendo
  * translúcida como en la 0.7.0 (el plano de vídeo hardware y el tunneling no cambian), solo se tapa con una vista.
- *  - Arranque: degradado oscuro + marca ZapTV (idéntica a la ventana de arranque res/drawable/splash) + barra fina
+ *  - Arranque: degradado oscuro + marca OrangeZap (idéntica a la ventana de arranque res/drawable/splash) + barra fina
  *    indeterminada + "Cargando…" (Inter Bold 11 sp).
  *  - Cambio de canal: fundido de entrada de 140 ms con el logo del canal; la barra y el texto solo aparecen si el
  *    canal tarda más de 600 ms.
@@ -44,9 +44,8 @@ class Curtain(c: Context) : FrameLayout(c) {
     init {
         background = DitherGradient(intArrayOf(0xFF0E1016.toInt(), 0xFF07080C.toInt(), 0xFF000000.toInt()), floatArrayOf(0f, 0.55f, 1f)) // sin franjas (tramado)
         isClickable = false; isFocusable = false
-        // marca ZapTV (círculo naranja + cuadrado blanco), mismas medidas que la ventana de arranque
-        mark.addView(View(c).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.ACCENT) } }, LayoutParams(c.dp(72), c.dp(72), Gravity.CENTER))
-        mark.addView(View(c).apply { background = Ui.rounded(Color.WHITE, c.dpf(7f)) }, LayoutParams(c.dp(30), c.dp(30), Gravity.CENTER))
+        // 0.8.12: marca OrangeZap (Figma 42-445), mismas medidas que la ventana de arranque
+        mark.addView(View(c).apply { background = c.getDrawable(R.drawable.ic_orangezap_mark) }, LayoutParams(c.dp(72), c.dp(72), Gravity.CENTER))
         addView(mark, LayoutParams(c.dp(72), c.dp(72), Gravity.CENTER))
         addView(logo, LayoutParams(c.dp(200), c.dp(96), Gravity.CENTER))
         addView(name, LayoutParams(c.dp(420), LayoutParams.WRAP_CONTENT, Gravity.CENTER))

@@ -44,7 +44,7 @@ class SettingsActivity : Activity() {
         list.addView(Ui.text(this, "Ajustes de ZapTV", 34f, Ui.TEXT, true))
         list.addView(Ui.spacer(this, 1, dp(24)))
 
-        toggle("ZapTV como pantalla principal (se abre al llegar a la home de Orange)", Prefs.zapHome(this)) { Prefs.setZapHome(this, it) }
+        toggle("OrangeZap como pantalla principal (se abre al llegar a la home de Orange)", Prefs.zapHome(this)) { Prefs.setZapHome(this, it) }
         toggle("Mostrar reloj (solo la hora)", Prefs.showClock(this)) { Prefs.setShowClock(this, it) }
         action("Posición del reloj", if (Prefs.clockCenter(this)) "Arriba centro" else "Arriba izquierda") {
             val idx = list.indexOfChild(currentFocus)
@@ -81,7 +81,7 @@ class SettingsActivity : Activity() {
         list.addView(Ui.text(this, "Información", 22f, Ui.TEXT, true))
         list.addView(Ui.spacer(this, 1, dp(10)))
         val ver = try { packageManager.getPackageInfo(packageName, 0).let { "${it.versionName} (${it.longVersionCode})" } } catch (_: Exception) { "?" }
-        list.addView(Ui.text(this, "ZapTV $ver", 15f, Ui.TEXT_DIM))
+        list.addView(Ui.text(this, "OrangeZap $ver", 15f, Ui.TEXT_DIM))
         list.addView(Ui.spacer(this, 1, dp(4)))
         val wv = Ui.text(this, "Widevine: leyendo…", 15f, Ui.TEXT_DIM)
         list.addView(wv)

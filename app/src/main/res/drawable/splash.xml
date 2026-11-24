@@ -6,10 +6,6 @@
         <!-- degradado con tramado (ruido de ±1 nivel) generado igual que DitherGradient: sin franjas en el OLED -->
         <bitmap android:src="@drawable/bg_dither_strip" android:tileModeX="repeat" android:tileModeY="clamp" android:dither="true" />
     </item>
-    <item android:gravity="center" android:width="72dp" android:height="72dp">
-        <shape android:shape="oval"><solid android:color="#FFFF7900" /></shape>
-    </item>
-    <item android:gravity="center" android:width="30dp" android:height="30dp">
-        <shape android:shape="rectangle"><solid android:color="#FFFFFFFF" /><corners android:radius="7dp" /></shape>
-    </item>
+    <!-- 0.8.12: marca OrangeZap (Figma 42-445): cuadrado naranja redondeado con punto blanco -->
+    <item android:gravity="center" android:width="72dp" android:height="72dp" android:drawable="@drawable/ic_orangezap_mark" />
 </layer-list>
