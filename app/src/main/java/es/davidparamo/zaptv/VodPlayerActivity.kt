@@ -31,8 +31,12 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
     private var videoId = ""
     private var paused = false
     private var resumeAt = 0L
-    /** Fallo al iniciar el decodificador en túnel: un reintento sin túnel (decodificador seguro normal). */
-    private var noTunnel = false
+    /**
+     * 0.8.21: VOD empieza SIN túnel (c2.bcm.decoder.avc.secure): con túnel, al venir del directo, el decodificador
+     * en túnel falló con BERR_OUT_OF_DEVICE_MEMORY (memoria de nexus). Si falla, un reintento con túnel.
+     */
+    private var tunnel = false
+    private var retried = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -62,7 +66,7 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
     override fun onStart() {
         super.onStart()
         ZapState.frontStart()
-        val p = OttPlayer(this, surface, this, tunneling = !noTunnel)
+        val p = OttPlayer(this, surface, this, tunneling = tunnel)
         player = p
         Log.i(VodActivity.TAG, "reproducir VOD $videoId «${title.text}»")
         p.playVod(videoId, intent.getStringArrayListExtra("svc") ?: emptyList())
@@ -102,12 +106,12 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
     override fun onOttError(msg: String) {
         val m = OrangeApi(this).clean(msg.removePrefix(OttPlayer.SOURCE_PREFIX))
         Log.w(VodActivity.TAG, "VOD $videoId: error de reproducción: $m")
-        if (m.contains("DECODER", true) && !noTunnel) {
-            noTunnel = true
-            Log.i(VodActivity.TAG, "VOD $videoId: reintento sin túnel")
+        if (m.contains("DECODER", true) && !retried) {
+            retried = true; tunnel = !tunnel
+            Log.i(VodActivity.TAG, "VOD $videoId: reintento ${if (tunnel) "con" else "sin"} túnel")
             center.text = "Cargando…"
             player?.dispose(); player = null
-            ui.postDelayed({ if (player == null && !isFinishing) { val p = OttPlayer(this, surface, this, tunneling = false); player = p; p.playVod(videoId, intent.getStringArrayListExtra("svc") ?: emptyList()); ui.post(tick) } }, 1500)
+            ui.postDelayed({ if (player == null && !isFinishing) { osd.visibility = View.VISIBLE; val p = OttPlayer(this, surface, this, tunneling = tunnel); player = p; p.playVod(videoId, intent.getStringArrayListExtra("svc") ?: emptyList()); ui.post(tick) } }, 1500)
             return
         }
         val why = when {
