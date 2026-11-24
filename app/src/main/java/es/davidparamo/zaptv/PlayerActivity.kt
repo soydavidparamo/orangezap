@@ -458,6 +458,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         val ch = channels.getOrNull(idx) ?: return
         val inp = inputId ?: return
         paused = false; tsAvailable = false; videoOk = false; denied = false
+        startOverLoading = false; startOverTrick = 0; pendingTrick = 0; trickWallValid = false
         clearCatchup()
         cancelTrick(); shiftOtt = false; pendingShift = 0; casOtt = false; casRetries = 0; defaultAudio = null
         tsStart = 0; tsCurrent = 0; tsStartRaw = 0; tsCurrentRaw = 0; tsRelative = false; relBase = Long.MAX_VALUE
@@ -520,11 +521,17 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         clearCatchup()
         Log.i(KEY, "startover ${ch.id} ${ch.name}: «${p.title}» desde ${Ui.hm(p.startMs)}, salto a ${Ui.hm(wall)} y barrido x$resumeTrick")
         trick = 0; ui.removeCallbacks(trickTick)
-        seekOsd.showLoading(R.drawable.ic_restart, "Cargando desde el principio…", "No se pudo cargar desde el principio")
+        startOverLoading = true; startOverPause = false
+        ui.removeCallbacks(startOverGuard); ui.postDelayed(startOverGuard, 20_000)
+        // 0.8.15: en un barrido (retroceso en directo) no es "desde el principio": la pastilla sigue con la velocidad y
+        // nada más (sin texto de carga encima ni debajo); la hora del marco se queda quieta hasta tener imagen.
+        if (resumeTrick != 0) { status.videoReady(); seekOsd.showLoading(if (resumeTrick > 0) R.drawable.ic_ff else R.drawable.ic_rew, "x${Math.abs(resumeTrick)}", "No se pudo seguir retrocediendo") }
+        else seekOsd.showLoading(R.drawable.ic_restart, "Cargando desde el principio…", "No se pudo cargar desde el principio")
+        if (resumeTrick != 0) showLiveShiftBar("carga")
         EpgDetails.complete(this, ch.id, p) { full ->
             val pid = full.pid
             if (channels.getOrNull(idx)?.id != ch.id) { seekOsd.doneLoading(); return@complete }
-            if (pid.isNullOrBlank()) { Log.w(KEY, "startover: sin referenceProgramId"); seekOsd.show(R.drawable.ic_info, "Este programa no está disponible desde el principio", null, false); return@complete }
+            if (pid.isNullOrBlank()) { startOverLoading = false; trickWallValid = false; Log.w(KEY, "startover: sin referenceProgramId"); seekOsd.show(R.drawable.ic_info, "Este programa no está disponible desde el principio", null, false); return@complete }
             if (!ottMode) { shiftOtt = true; ottRetries = 1; curtain.channel(ch) }
             pendingRestart = ch.id to seekWall; startOverTrick = resumeTrick
             playOtt(ch, pid)
@@ -547,7 +554,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     }
 
     override fun onOttReady() {
-        videoOk = true; status.videoReady(); seekOsd.doneLoading()
+        videoOk = true; status.videoReady(); if (!startOverLoading) seekOsd.doneLoading()
         OrangeAccount.setLastError(this, null)
         firstFrame()
         applyPendingRestart()
@@ -563,9 +570,9 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         // 0.8.10: la fuente "desde el principio" es un manifiesto cerrado; al llegar a su final se volvía a quedar parada
         if (ottP?.startOver != null) { cancelTrick(); paused = false; Log.i(KEY, "fin de la fuente desde el principio: vuelta al directo"); backToLiveSource(); seekOsd.show(R.drawable.ic_live, "En directo", 1f, false) }
     }
-    override fun onOttPlaying() { videoOk = true; status.videoReady(); seekOsd.doneLoading(); firstFrame() }
+    override fun onOttPlaying() { videoOk = true; status.videoReady(); if (!startOverLoading) seekOsd.doneLoading(); firstFrame() }
     override fun onOttTracks() { if (defaultAudio == null) defaultAudio = ottP?.audioTracks()?.firstOrNull { it.selected }?.let { "${it.group}:${it.index}" }; refreshActiveStates() }
-    override fun onOttBuffering() { if (videoOk && !paused) status.show("Cargando…", autoClearMs = 6000, loading = true) }
+    override fun onOttBuffering() { if (videoOk && !paused && trick == 0 && !startOverLoading && pendingShift == 0) status.show("Cargando…", autoClearMs = 6000, loading = true) }
     override fun onOttCues(text: CharSequence?) {
         if (text == null) { subs.visibility = View.GONE; return }
         subs.text = text; subs.visibility = View.VISIBLE
@@ -582,7 +589,16 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         }
         if (ottP?.startOver != null) {
             Log.w(KEY, "startover no disponible para ${ch.name}: $msg; vuelvo al directo")
-            pendingRestart = null; startOverTrick = 0
+            val sweep = startOverTrick; val wasSweep = startOverLoading && trickWallValid
+            pendingRestart = null; startOverTrick = 0; startOverLoading = false; trickWallValid = false
+            noStartOver += ch.id
+            if (wasSweep && sweep < 0) {
+                // 0.8.15: canal sin startover (p. ej. La Séptima): se sigue retrocediendo en la ventana del directo OTT
+                Log.i(KEY, "sin startover en ${ch.name}: barrido x$sweep en la ventana del directo")
+                paused = false
+                pendingShift = -2; pendingTrick = sweep; ott.play(ch.id)
+                return
+            }
             backToLiveSource()
             ui.postDelayed({ seekOsd.show(R.drawable.ic_info, "Este programa no está disponible desde el principio", null, false) }, 600)
             return
@@ -744,6 +760,11 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         }
         // IPTV: el timeshift del input de Sagemcom (búfer de 1 min, timeShiftSeekTo sin efecto real en la imagen) no
         // sirve para avanzar/retroceder: FF/REW pasan SIEMPRE a la fuente OTT del canal (y de ahí a startover).
+        // 0.8.15: mientras se carga la fuente del barrido (OTT o startover) las teclas solo cambian la velocidad o el
+        // estado pendiente; antes una segunda pulsación relanzaba la carga (cortina de canal, parecía un zapping) o
+        // decía "no permite avanzar" y el play no hacía nada (el barrido seguía al terminar la carga).
+        if (action != 0 && (startOverLoading || (pendingShift != 0 && shiftOtt))) { keyWhileLoading(action); return }
+        if (action == -2 && trick == 0 && u7d == null && directStartOver()) return
         if (action != 0 && (!canShift() || (!ottMode && action != 1)) && switchToShiftSource(action)) return
         when (k) {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> if (trick != 0) endTrick(resume = true) else togglePause()
@@ -756,6 +777,59 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         }
     }
 
+    /** Velocidad que se aplicará al terminar la carga (startover o fuente OTT): 0 = x1. */
+    private var pendingTrick = 0
+    private var startOverLoading = false
+    /** Seguro: si la carga no termina nunca, las teclas vuelven a su función normal. */
+    private val startOverGuard = Runnable { if (startOverLoading) { Log.w(KEY, "startover: carga sin terminar en 20 s"); startOverLoading = false; trickWallValid = false; startOverTrick = 0 } }
+    private var startOverPause = false
+    /** Canales cuyo startover ha fallado en esta sesión (no se intenta el atajo directo otra vez). */
+    private val noStartOver = HashSet<String>()
+
+    private fun nextSpeed(cur: Int, dir: Int) = when {
+        cur == 0 -> 2 * dir
+        Integer.signum(cur) == dir -> (Math.abs(cur) * 2).coerceAtMost(64) * dir
+        Math.abs(cur) > 2 -> cur / 2
+        else -> 0
+    }
+
+    private fun keyWhileLoading(action: Int) {
+        val so = startOverLoading
+        var sp = if (so) startOverTrick else pendingTrick
+        when (action) {
+            1 -> if (sp != 0) sp = 0 else if (so) startOverPause = !startOverPause // play/pausa: x1; sin barrido, pausa sí/no
+            2 -> sp = nextSpeed(sp, 1)
+            -2 -> sp = nextSpeed(sp, -1)
+        }
+        if (so) startOverTrick = sp else { pendingTrick = sp; pendingShift = if (sp == 0) 3 else Integer.signum(sp) * 2 }
+        Log.i(KEY, "tecla durante la carga (${if (so) "startover" else "fuente OTT"}): acción $action -> x$sp")
+        val icon = when { sp > 0 -> R.drawable.ic_ff; sp < 0 -> R.drawable.ic_rew; else -> R.drawable.ic_play }
+        seekOsd.showLoading(icon, if (sp != 0) "x${Math.abs(sp)}" else "", "No se pudo seguir")
+    }
+
+    /**
+     * 0.8.15: retroceso en directo con ventana corta (OTT del directo ~20 s, o IPTV sin timeshift): directamente a la
+     * fuente "desde el principio" en la posición actual, en un solo cambio (antes: OTT del directo, y a los pocos
+     * segundos, segundo corte a negro para startover). Si no hay EPG o cuenta, sigue el camino de antes.
+     */
+    private fun directStartOver(): Boolean {
+        val ch = channels.getOrNull(idx) ?: return false
+        if (ch.id in noStartOver) return false
+        val o = ottP
+        val shortWindow = if (ottMode) (o != null && o.startOver == null && o.windowMs() in 1 until 120_000L) else (!ch.ott && !tsUsableForSweep())
+        if (!shortWindow) return false
+        val wall = realWall()
+        trickWall = wall; trickWallValid = true
+        if (ottMode) o?.setTrick(false)
+        if (!startOverAt(ch, wall, -2)) { trickWallValid = false; return false }
+        Log.i(KEY, "retroceso en directo: directo a startover desde ${Ui.hm(wall)} (ventana corta)")
+        showLiveShiftBar("velocidad")
+        return true
+    }
+
+    /** El timeshift del input IPTV no sirve para barrer (ver mediaKey): siempre false. */
+    private fun tsUsableForSweep() = false
+
     /**
      * IPTV sin timeshift en TvView: cambio transparente a la emisión OTT del mismo canal (ExoPlayer, ventana de
      * retroceso del manifiesto) con la cortina de carga. La acción pendiente se aplica al primer fotograma.
@@ -765,7 +839,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         if (ottMode || ch.ott) return false
         if (!OrangeAccount.configured(this)) { seekOsd.show(R.drawable.ic_info, "Para pausar o retroceder, inicia sesión de Orange TV en Ajustes", null, false); return true }
         Log.i(KEY, "IPTV ${ch.id} ${ch.name}: TvView sin timeshift -> fuente OTT para timeshift (acción $action)")
-        shiftOtt = true; pendingShift = action; videoOk = false; ottRetries = 1 // sin reintento: si falla se vuelve a IPTV
+        shiftOtt = true; pendingShift = action; pendingTrick = if (action == 1) 0 else action; videoOk = false; ottRetries = 1 // sin reintento: si falla se vuelve a IPTV
         curtain.channel(ch)
         seekOsd.out()
         playOtt(ch)
@@ -787,7 +861,14 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         if (!(ottP?.seekable ?: false)) { ui.postDelayed({ if (pendingShift != 0) { if (ottP?.seekable == true) applyPendingShift() else shiftSourceFailed("ventana no desplazable") } }, 1500); return }
         pendingShift = 0
         Log.i(KEY, "fuente OTT lista (ventana ${ottP?.windowMs()?.div(1000)} s): aplico acción $a")
-        when (a) { 1 -> togglePause(); 2 -> trickPress(1); -2 -> trickPress(-1) }
+        val sp = pendingTrick; pendingTrick = 0
+        when {
+            sp != 0 -> { trickPress(Integer.signum(sp)); if (trick != 0) { trick = sp; showTrick(true) } }
+            a == 1 -> togglePause()
+            a == 3 -> showPosition(R.drawable.ic_play) // play pulsado durante la carga: x1 en directo
+            a == 2 -> trickPress(1)
+            a == -2 -> trickPress(-1)
+        }
     }
 
     /** FF/REW: cada pulsación en el mismo sentido dobla la velocidad (x2…x64, tope x64); en sentido contrario la baja o invierte. */
@@ -811,8 +892,21 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     }
 
     private var trickTicks = 0
+    /** 0.8.15: hora mostrada durante el barrido: reloj virtual monótono (inicio + velocidad × tiempo), no la posición
+     *  real del reproductor, que con los saltos a fotograma clave, el búfer y el cambio de fuente iba y volvía. */
+    private var trickWall = 0L
+    private var trickWallValid = false
+
+    private fun realWall(): Long {
+        val o = ottP
+        return if (ottMode && o != null) o.wallClockOf(o.positionMs()).coerceAtMost(System.currentTimeMillis())
+        else System.currentTimeMillis() - position().first
+    }
+
     private fun beginTrick() {
         trickTicks = 0
+        if (!trickWallValid) { trickWall = realWall(); trickWallValid = true }
+        paused = false
         if (ottMode) {
             val o = ottP ?: return; o.setTrick(true); trickPos = o.positionMs()
             Log.i(KEY, "trick OTT inicio pos=${trickPos} directo=${o.livePositionMs()} ventana=${o.windowMs()} detrás=${o.behindMs()}")
@@ -834,6 +928,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     private fun stepTrick() {
         val d = trick * TRICK_TICK_MS
         trickTicks++
+        trickWall = (trickWall + d).coerceAtMost(System.currentTimeMillis())
         if (ottMode) {
             val o = ottP ?: return endTrick(resume = true)
             val live = o.livePositionMs()
@@ -854,7 +949,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
                 trick > 0 && t >= live - LIVE_EDGE_MS -> { endTrick(resume = true, live = true); return }
                 trick < 0 && t <= 0 -> {
                     // inicio de la ventana del directo: se sigue retrocediendo en la fuente "desde el principio"
-                    if (o.startOver == null && startOverAt(channels.getOrNull(idx), o.wallClockOf(0) - 1000, trick)) return
+                    if (o.startOver == null && startOverAt(channels.getOrNull(idx), o.wallClockOf(0) - 1000, trick, seekWall = trickWall.coerceAtMost(o.wallClockOf(0) - 1000))) return
                     trickPos = 0; o.trickSeek(0); endTrick(resume = true); return
                 }
                 else -> { trickPos = t; o.trickSeek(t) }
@@ -879,7 +974,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     private fun endTrick(resume: Boolean, live: Boolean = false) {
         if (trick == 0) return
         Log.i(KEY, "fin velocidad x$trick -> ${if (live) "directo" else if (resume) "x1" else "pausa"}")
-        trick = 0
+        trick = 0; trickWallValid = false
         ui.removeCallbacks(trickTick)
         if (ottMode) {
             val o = ottP
@@ -897,7 +992,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         else showPosition(if (paused) R.drawable.ic_pause else R.drawable.ic_play)
     }
 
-    private fun cancelTrick() { trick = 0; ui.removeCallbacks(trickTick); ottP?.setTrick(false) }
+    private fun cancelTrick() { trickWallValid = false; trick = 0; ui.removeCallbacks(trickTick); ottP?.setTrick(false) }
 
     private fun showTrick(first: Boolean) {
         val (behind, f) = position()
@@ -956,7 +1051,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         if (!canShift()) { seekOsd.show(icon, "En directo", null, false); return }
         val (behind, f) = position()
         val lbl = if (u7d != null) posLabel(behind) else fmtBehind(behind)
-        if (u7d == null && panel == null) seekOsd.show(icon, Ui.hm(liveWall()), null, sticky = paused) // 0.8.13: solo hora de reloj
+        if (u7d == null && panel == null) seekOsd.show(icon, "", null, sticky = paused) // 0.8.15: solo el icono (la hora va bajo el tirador)
         else if (u7d != null && panel == null) seekOsd.show(icon, if (paused) "En pausa" else "Reproduciendo", null, sticky = paused)
         else seekOsd.show(icon, if (paused) "En pausa · ${lbl.removePrefix("En directo")}".trimEnd(' ', '·') else lbl, f, sticky = paused)
         showCatchupBar(if (paused) "pausa" else "reanudar")
@@ -1298,7 +1393,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         if (p.airing()) { bannerActions.restart(ch, p); return }
         val pid = p.pid ?: run { status.show("Este programa no está disponible en Últimos 7 días", autoClearMs = 3000); return }
         Log.i(KEY, "U7D ${ch.id} ${ch.name}: «${p.title}» ${CatchupStore.dayShort(p.startMs)} ${Ui.hm(p.startMs)}–${Ui.hm(p.endMs)} pid=$pid")
-        cancelTrick(); paused = false; pendingShift = 0; pendingRestart = null; startOverTrick = 0
+        cancelTrick(); paused = false; pendingShift = 0; pendingTrick = 0; pendingRestart = null; startOverTrick = 0; startOverLoading = false
         ui.removeCallbacks(watchdog); ui.removeCallbacks(tvStall)
         if (pipChannel?.id == ch.id) stopPip(animated = true)
         idx = k
@@ -1319,10 +1414,10 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     private var shiftProg: Program? = null
 
     /** Directo (no U7D) en pausa o con velocidad, en una fuente que permite desplazarse. */
-    private fun liveShiftActive() = u7d == null && (paused || trick != 0) && canShift()
+    private fun liveShiftActive() = u7d == null && (((paused || trick != 0) && canShift()) || startOverLoading)
 
     /** Hora real de lo que se ve (reloj menos el retraso respecto al directo). */
-    private fun liveWall(): Long = System.currentTimeMillis() - position().first
+    private fun liveWall(): Long = if ((trick != 0 || startOverLoading) && trickWallValid) trickWall else realWall()
 
     /** Posición y duración dentro del programa en diferido, para la barra U7D. */
     private fun shiftPos(): Pair<Long, Long>? {
@@ -1370,6 +1465,10 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         val lp = seekOsd.layoutParams as FrameLayout.LayoutParams
         val m = dp(if (on) 107 else 72)
         if (lp.bottomMargin != m) { lp.bottomMargin = m; seekOsd.layoutParams = lp }
+        // subtítulos propios (OTT) por encima de la pastilla mientras está el marco 28-933 (antes los tapaba)
+        val sl = subs.layoutParams as FrameLayout.LayoutParams
+        val sm = dp(if (on) 148 else 56)
+        if (sl.bottomMargin != sm) { sl.bottomMargin = sm; subs.layoutParams = sl }
     }
 
     /** Fin de U7D (Atrás, "Volver al directo", final del programa o error): directo del mismo canal. */
@@ -1442,10 +1541,13 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         val ok = if (ottMode) ott.seekToWallClock(t)
         else if (tsAvailable && tsStart > 0 && t >= tsStart) { tsSeek(t); true } else false
         Log.i(KEY, "desde el principio: salto a ${Ui.hm(t)} ok=$ok (ott=$ottMode startover=${ottP?.startOver != null})")
+        val wasLoading = startOverLoading; startOverLoading = false
         if (ok) {
             paused = false
             val tr = startOverTrick; startOverTrick = 0
             if (tr != 0 && ottMode) { beginTrick(); trick = tr; Log.i(KEY, "startover listo: sigo el barrido x$trick"); showTrick(true) }
+            else if (wasLoading && startOverPause) { startOverPause = false; trickWallValid = false; paused = true; ott.setPaused(true); Log.i(KEY, "startover listo: en pausa (pulsada durante la carga)"); showPosition(R.drawable.ic_pause) }
+            else if (wasLoading && trickWallValid) { trickWallValid = false; Log.i(KEY, "startover listo: x1 (play pulsado durante la carga)"); showPosition(R.drawable.ic_play) }
             else seekOsd.show(R.drawable.ic_restart, "Desde el principio · ${Ui.hm(t)}", position().second, false)
         } else if (!(ottMode && ottP?.startOver != null) && startOverAt(channels.getOrNull(idx), t + 5_500, 0, seekWall = t)) {
             Log.i(KEY, "desde el principio fuera de la ventana: fuente startover")

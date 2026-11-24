@@ -669,6 +669,9 @@ class OttPlayer(context: Context, private val surface: android.view.View, privat
         // 0.8.9: solo en ventanas largas (startover/U7D); con la ventana corta del directo (~20 s) un inicio de programa
         // de hace 9 min no es "un poco antes de la ventana" (daba "Desde el principio" por disponible y saltaba al borde)
         if (pos in -START_SLACK_MS..-1 && (startOver != null || p.duration >= 10 * 60_000L)) { Log.i(OrangeApi.TAG, "salto a ${pos} ms antes de la ventana: al principio"); return 0 }
+        // 0.8.15: retroceso desde el directo pasado a startover: la ventana de startover acaba unos segundos antes que
+        // el directo; pedir "ahora" caía fuera y daba "no disponible". Hasta 90 s pasado el final: al final de la ventana.
+        if (startOver != null && pos > p.duration && pos - p.duration <= 90_000L) return (p.duration - 1_000L).coerceAtLeast(0)
         return if (pos in 0..p.duration) pos else null
     }
 

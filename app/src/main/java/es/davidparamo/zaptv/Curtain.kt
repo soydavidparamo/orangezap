@@ -224,6 +224,7 @@ class SeekOsd(c: Context) : LinearLayout(c) {
             text.animate().alpha(1f).setStartDelay(0).setDuration(110).start()
         }
         text.text = msg
+        text.visibility = if (msg.isEmpty()) GONE else VISIBLE // 0.8.15: pastilla solo icono (pausa)
         bar.visibility = if (fraction != null) VISIBLE else GONE
         fraction?.let { bar.set(it) }
         if (visibility != VISIBLE || alpha < 1f) {
