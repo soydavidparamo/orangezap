@@ -464,12 +464,26 @@ class U7dBar(c: Context) : LinearLayout(c) {
     fun bind(channelName: String, programTitle: String) {
         kicker.text = "U7D · $channelName"
         title.text = programTitle
+        clockStart = -1L
+    }
+
+    /**
+     * 0.8.13 (directo en pausa/retroceso, petición de David): cabecera con el NÚMERO de canal en lugar de "U7D",
+     * extremos con la hora de inicio y de fin del programa, y la posición como hora de reloj de lo que se ve.
+     */
+    private var clockStart = -1L
+    fun bindLive(lcn: Int?, channelName: String, programTitle: String, startMs: Long, endMs: Long) {
+        kicker.text = (lcn?.let { "$it · " } ?: "") + channelName
+        title.text = programTitle
+        clockStart = startMs
+        tStart.text = Ui.hm(startMs)
+        tEnd.text = Ui.hm(endMs)
     }
 
     /** Posición [posMs] dentro del programa de [durMs]. */
     fun set(posMs: Long, durMs: Long, animate: Boolean = false) {
-        tEnd.text = clock(durMs)
-        pos.text = clock(posMs)
+        if (clockStart >= 0) pos.text = Ui.hm(clockStart + posMs) // solo hora de reloj, nunca transcurrido/restante
+        else { tStart.text = "00:00"; tEnd.text = clock(durMs); pos.text = clock(posMs) }
         frac = if (durMs > 0) (posMs.toFloat() / durMs).coerceIn(0f, 1f) else 0f
         place(animate)
     }

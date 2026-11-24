@@ -209,6 +209,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         status = StatusPill(this)
         root.addView(status, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(0, dp(28), dp(40), 0) })
         seekOsd = SeekOsd(this)
+        seekOsd.compactWhen = { u7d == null } // 0.8.13: en directo, solo la pastilla del Figma 28-1002
         root.addView(seekOsd, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(72) })
         // la pastilla de velocidad/posición nunca tapa la miniguía, la barra o el banner: se coloca por encima
         root.viewTreeObserver.addOnGlobalLayoutListener { liftOsd() }
@@ -899,7 +900,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         val pos = posLabel(behind)
         val icon = if (trick > 0) R.drawable.ic_ff else R.drawable.ic_rew
         // 0.8.9: con la barra de U7D abajo, la pastilla solo dice la velocidad (sin segunda barra ni posición)
-        if ((u7d != null || liveShiftActive()) && panel == null) seekOsd.show(icon, "x${Math.abs(trick)}", null, sticky = true, crossfade = first)
+        if (panel == null) seekOsd.show(icon, "x${Math.abs(trick)}", null, sticky = true, crossfade = first)
         else seekOsd.show(icon, "x${Math.abs(trick)}  ·  $pos", f, sticky = true, crossfade = first)
         showCatchupBar(if (first) "velocidad" else "tick")
     }
@@ -951,7 +952,8 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         if (!canShift()) { seekOsd.show(icon, "En directo", null, false); return }
         val (behind, f) = position()
         val lbl = if (u7d != null) posLabel(behind) else fmtBehind(behind)
-        if ((u7d != null || liveShiftActive()) && panel == null) seekOsd.show(icon, if (paused) "En pausa" else "Reproduciendo", null, sticky = paused)
+        if (u7d == null && panel == null) seekOsd.show(icon, Ui.hm(liveWall()), null, sticky = paused) // 0.8.13: solo hora de reloj
+        else if (u7d != null && panel == null) seekOsd.show(icon, if (paused) "En pausa" else "Reproduciendo", null, sticky = paused)
         else seekOsd.show(icon, if (paused) "En pausa · ${lbl.removePrefix("En directo")}".trimEnd(' ', '·') else lbl, f, sticky = paused)
         showCatchupBar(if (paused) "pausa" else "reanudar")
     }
@@ -1299,13 +1301,14 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         shiftOtt = !ch.ott // al volver al directo: IPTV (TvView) si el canal es IPTV
         casOtt = false; videoOk = false; ottRetries = 1 // sin reintento genérico: si falla se avisa y se vuelve al directo
         u7d = p; u7dSeekPending = true
+        banner.liveShift = false; shiftProg = null
         banner.catchup = ch.id to p
         curtain.channel(ch)
         playOtt(ch, pid)
         seekOsd.showLoading(R.drawable.ic_history, "Últimos 7 días · ${CatchupStore.dayShort(p.startMs)} ${Ui.hm(p.startMs)} · ${p.title}", "Este programa no está disponible en Últimos 7 días")
     }
 
-    private fun clearCatchup() { u7d = null; u7dSeekPending = false; banner.catchup = null; shiftProg = null }
+    private fun clearCatchup() { u7d = null; u7dSeekPending = false; banner.catchup = null; banner.liveShift = false; shiftProg = null }
 
     // ---- 0.8.12: directo en pausa / retroceso / avance con la interfaz de U7D (Figma 28-933) ----
     /** Programa del directo en diferido que muestra la barra U7D (el que se emitía en la posición de reproducción). */
@@ -1341,20 +1344,17 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         val old = shiftProg
         val p = if (old != null && wall >= old.startMs && wall < old.endMs) old else programAt(ch, wall)
         shiftProg = p
-        banner.catchup = ch.id to p
-        val hold = 3_600_000L // fija mientras dure la pausa o la velocidad
-        val poke = banner.catchupShowing && old === p
-        if (poke) { banner.pokeCatchup(); banner.keepFor(hold) } else banner.show(ch, hold)
-        if (!(poke && why == "tick")) Log.i(KEY, "barra U7D en diferido ${if (poke) "refresco" else "mostrar"} ($why) ${p.title} ${Ui.hm(p.startMs)}-${Ui.hm(p.endMs)} pos=${Ui.hm(wall)} trick=x$trick paused=$paused ott=$ottMode")
+        // 0.8.13 (David): en directo en pausa/retroceso SOLO la pastilla del Figma 28-1002 (SeekOsd compacta): ni barra
+        // U7D, ni cabecera, ni progreso. El banner, si estaba a la vista, se quita.
+        if (banner.visibility == View.VISIBLE && why != "tick") banner.hideNow()
+        if (why != "tick") Log.i(KEY, "diferido en directo: solo pastilla ($why) ${p.title} pos=${Ui.hm(wall)} trick=x$trick paused=$paused ott=$ottMode")
     }
 
     /** Vuelta a x1 o al directo: la barra se queda 3 s y el banner vuelve a ser el normal en la siguiente apertura. */
     private fun endLiveShiftBar(why: String) {
         if (shiftProg == null || u7d != null) return
         shiftProg = null
-        banner.catchup = null
-        if (banner.catchupShowing) banner.keepFor(3_000)
-        Log.i(KEY, "barra U7D en diferido: fin ($why)")
+        Log.i(KEY, "diferido en directo: fin ($why)")
     }
 
     /** Fin de U7D (Atrás, "Volver al directo", final del programa o error): directo del mismo canal. */

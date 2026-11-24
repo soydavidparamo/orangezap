@@ -135,6 +135,8 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
     var synopsis = false; private set
     /** Programa de Últimos 7 días en reproducción (canal, programa): el banner lo muestra en vez del directo. */
     var catchup: Pair<String, Program>? = null
+    /** 0.8.13: la barra es la del directo en diferido (número de canal y horas de reloj), no la de U7D. */
+    var liveShift = false
     /** Fracción reproducida del programa U7D (la da la actividad con la posición real del reproductor). */
     var catchupProgress: (() -> Float?)? = null
     /** Posición y duración del programa U7D (ms) para la barra del boceto. */
@@ -318,7 +320,8 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
         col.visibility = if (u7) GONE else VISIBLE
         if (u7) {
             timeRow.visibility = GONE
-            u7dBar.bind(ch.name, EpgStore.clean(cu!!.title))
+            if (liveShift) u7dBar.bindLive(ch.lcn, ch.name, EpgStore.clean(cu!!.title), cu.startMs, cu.endMs)
+            else u7dBar.bind(ch.name, EpgStore.clean(cu!!.title))
             catchupPos?.invoke()?.let { (pp, d) -> u7dBar.set(pp, d) }
             removeCallbacks(u7dTick); postDelayed(u7dTick, 500)
         }

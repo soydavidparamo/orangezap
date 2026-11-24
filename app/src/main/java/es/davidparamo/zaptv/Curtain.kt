@@ -183,9 +183,39 @@ class SeekOsd(c: Context) : LinearLayout(c) {
         out()
     }
 
+    /**
+     * 0.8.13: en directo (no U7D) la pastilla es EXACTAMENTE el nodo 28-1002 del Figma ("Boton pastilla"): fondo negro
+     * 60 %, borde blanco de 1 px, radio 100 px, relleno 40×16 px (20×8 dp), icono de 32 px (16 dp), separación 4 px y
+     * texto Inter Bold 28 px (14 sp). Sin barra de progreso ni nada más (petición de David).
+     */
+    var compactWhen: () -> Boolean = { false }
+    private var compactNow: Boolean? = null
+    private fun applyStyle(compact: Boolean) {
+        if (compactNow == compact) return
+        compactNow = compact
+        val c = context
+        if (compact) {
+            setPadding(c.dp(20), c.dp(8), c.dp(20), c.dp(8))
+            background = Ui.rounded(0x99000000.toInt(), Ui.PILL, Color.WHITE, c.dpf(0.5f).toInt().coerceAtLeast(1))
+            icon.layoutParams = LayoutParams(c.dp(16), c.dp(16))
+            text.textSize = 14f; text.setTextColor(Ui.TEXT)
+            (text.layoutParams as LayoutParams).leftMargin = c.dp(2)
+        } else {
+            setPadding(c.dp(18), c.dp(10), c.dp(22), c.dp(10))
+            background = Ui.rounded(0xCC0B0C12.toInt(), Ui.PILL, 0x33FFFFFF, c.dp(1))
+            icon.layoutParams = LayoutParams(c.dp(24), c.dp(24))
+            text.textSize = 15f
+            (text.layoutParams as LayoutParams).leftMargin = c.dp(10)
+        }
+        requestLayout()
+    }
+
     /** [fraction] = posición en la ventana (1 = directo) o null si no se conoce. */
-    fun show(iconRes: Int, msg: String, fraction: Float?, sticky: Boolean, crossfade: Boolean = true) {
+    fun show(iconRes: Int, msg: String, fraction0: Float?, sticky: Boolean, crossfade: Boolean = true) {
         removeCallbacks(hide)
+        val compact = compactWhen()
+        applyStyle(compact)
+        val fraction = if (compact) null else fraction0
         if (loading) { loading = false; removeCallbacks(loadingTimeout) }
         val res = osdIcon(iconRes)
         if (res != lastIcon) { lastIcon = res; icon.setImageDrawable(context.getDrawable(res)?.mutate()?.apply { setTint(Color.WHITE) }) }
