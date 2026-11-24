@@ -45,8 +45,14 @@ class ZapBarView(
     /** Selección recordada (sección, índice) para que reconstruir la barra no mueva el foco. */
     private var savedSection = ' '
     // declarados antes de init: build() (llamado en init) los rellena
-    private var favAnchor = 0
-    private var favTitle: View? = null
+    private var tabs: List<Tab> = emptyList()
+    private val tabPills = ArrayList<Pair<Tab, Ui.Pill>>()
+    private var curTab = ' '
+    private val rowHost = FrameLayout(context).apply { clipChildren = false; clipToPadding = false }
+    private val rowCache = HashMap<Char, Pair<String, CardRow>>()
+    private val emptyText = Ui.text(context, "", 16f, Ui.TEXT_DIM).apply { setPadding(context.dp(SAFE_DP), context.dp(24), 0, context.dp(24)) }
+    private var pendingKey = ' '
+    private val selectPending = Runnable { if (pendingKey != ' ') selectTab(pendingKey, focusRow = false) }
     private var savedIdx = -1
     var liveId: String? = null
         set(v) { field = v; rows.forEach { it.second.liveId = v } }
@@ -63,104 +69,171 @@ class ZapBarView(
         build()
     }
 
+    // ---- 0.8.12: aterrizaje con sistema de pestañas (Figma 01 · Pantalla principal, nodo 5-122) ----
+    /** Pestaña: de canales ([list]) o de acción ([action]: Guía, Ajustes, Abrir Orange TV). */
+    private class Tab(val key: Char, val label: String, val icon: Int, val list: (() -> List<Channel>)?, val action: (() -> Unit)?)
+
+    /**
+     * Categorías por número de canal (plan de numeración de Orange TV: 13–34 series y entretenimiento, 35–55 cine,
+     * 100–157 y 400+ deportes/fútbol). Así no hace falta ningún dato nuevo en channels.json.
+     */
+    private fun category(ch: Channel): Char? {
+        val n = ch.lcn ?: return null
+        return when (n) {
+            in 13..34 -> 'S'
+            in 35..55 -> 'C'
+            in 100..157, in 400..449, 990 -> 'D'
+            else -> null
+        }
+    }
+
     private fun build() {
         val c = context
         content.removeAllViews()
-        rows.clear()
+        rows.clear(); rowCache.clear(); tabPills.clear()
         firstFocus = null
         pillRow = null
         val hint = statusLine ?: if (Zapper.orangeInstalled(c)) "Izq./der. elegir · OK cambiar · Atrás cerrar"
         else "No se encuentra com.orange.es.stb en este aparato"
+        // Cabecera: marca OrangeZap (Figma 42-445) + nombre + ayuda
         content.addView(LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.BOTTOM
-            addView(Ui.text(c, "ZapTV", 24f, Ui.TEXT, true))
+            addView(android.widget.ImageView(c).apply { setImageResource(R.drawable.ic_orangezap_mark) }, LinearLayout.LayoutParams(c.dp(25), c.dp(25)).apply { bottomMargin = c.dp(2) })
+            addView(Ui.spacer(c, c.dp(14), 1))
+            addView(Ui.text(c, "OrangeZap", 24f, Ui.TEXT, true))
             addView(Ui.spacer(c, c.dp(14), 1))
             addView(Ui.text(c, hint, 13f, Ui.TEXT_DIM).apply { setPadding(0, 0, 0, c.dp(3)) })
         })
         content.addView(Ui.spacer(c, 1, c.dp(14)))
 
-        val recents = ChannelStore.recents(c)
-        val favs = ChannelStore.favorites(c)
-        if (recents.isNotEmpty()) section('R', "Recientes", recents)
-        favAnchor = content.childCount
-        if (favs.isNotEmpty()) section('F', "Favoritos", favs)
-        if (rows.isEmpty()) content.addView(Ui.text(c, "Aún no hay canales. Marca favoritos en Ajustes.", 16f, Ui.TEXT_DIM))
-        if (onSettings != null || onOrange != null || onGuide != null) {
-            // holgura de 8 dp alrededor para la escala 1,06 y la sombra del foco; sin recorte en ningún padre
-            val buttons = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false; clipToPadding = false; setPadding(c.dp(8), c.dp(8), c.dp(8), c.dp(8)) }
-            fun btn(label: String, icon: Int, action: () -> Unit) = Ui.Pill(c, label, icon, large = true).apply {
-                onPress(action)
-                buttons.addView(this, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = c.dp(12) })
+        val all = ChannelStore.load(c).filter { it.usable }.sortedBy { it.lcn ?: Int.MAX_VALUE }
+        val list = ArrayList<Tab>()
+        list += Tab('R', "Recientes", R.drawable.ic_history, { ChannelStore.recents(c) }, null)
+        list += Tab('F', "Favoritos", R.drawable.ic_star_outline, { ChannelStore.favorites(c) }, null)
+        list += Tab('C', "Cine", R.drawable.ic_play, { all.filter { category(it) == 'C' } }, null)
+        list += Tab('S', "Series", R.drawable.ic_list, { all.filter { category(it) == 'S' } }, null)
+        list += Tab('D', "Deportes", R.drawable.ic_live, { all.filter { category(it) == 'D' } }, null)
+        onGuide?.let { g -> list += Tab('G', "Guía", R.drawable.ic_guide, null) { g() } }
+        onSettings?.let { s -> list += Tab('A', "Ajustes", R.drawable.ic_settings, null) { s() } }
+        onOrange?.let { o -> list += Tab('O', "Abrir Orange TV", R.drawable.ic_tv, null) { o() } }
+        tabs = list
+
+        // Fila de pestañas (pastillas 100 px de radio): holgura de 8 dp para la escala del foco, sin recortes
+        val tabRow = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false; clipToPadding = false; setPadding(c.dp(8), c.dp(8), c.dp(8), c.dp(8)) }
+        for (t in tabs) {
+            val p = Ui.Pill(c, t.label, t.icon, large = true)
+            val prev = p.onFocusChangeListener
+            p.setOnFocusChangeListener { v, f ->
+                prev?.onFocusChange(v, f)
+                // Pestaña de canales: el contenido cambia al pasar por ella (con 160 ms de margen al recorrerlas)
+                if (f && t.list != null && t.key != curTab) { pendingKey = t.key; handler.removeCallbacks(selectPending); handler.postDelayed(selectPending, 160) }
             }
-            onOrange?.let { btn("Abrir Orange TV", R.drawable.ic_tv) { it() } }
-            onGuide?.let { btn("Guía", R.drawable.ic_guide) { it() } }
-            onSettings?.let { btn("Ajustes", R.drawable.ic_settings) { it() } }
-            pillRow = buttons
-            content.addView(buttons, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = -c.dp(8) })
-            if (firstFocus == null) firstFocus = buttons.getChildAt(0)
+            p.onPress { if (t.action != null) t.action.invoke() else { handler.removeCallbacks(selectPending); selectTab(t.key, focusRow = true) } }
+            tabRow.addView(p, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = c.dp(4) })
+            tabPills += t to p
+        }
+        pillRow = tabRow
+        content.addView(android.widget.HorizontalScrollView(c).apply {
+            isHorizontalScrollBarEnabled = false; isFocusable = false; clipChildren = false; clipToPadding = false; overScrollMode = OVER_SCROLL_NEVER
+            addView(tabRow)
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = -c.dp(8); bottomMargin = c.dp(6) })
+        firstFocus = tabPills.firstOrNull()?.second
+
+        (rowHost.parent as? android.view.ViewGroup)?.removeView(rowHost)
+        rowHost.removeAllViews()
+        content.addView(rowHost, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            setMargins(-c.dp(SAFE_DP), 0, -c.dp(SAFE_DP), c.dp(6)) // a todo el ancho: 8 tarjetas + parte de la 9.ª
+        })
+        val start = if (curTab != ' ' && tabs.any { it.key == curTab }) curTab else if (ChannelStore.recents(c).isNotEmpty()) 'R' else 'F'
+        curTab = ' '
+        selectTab(start, focusRow = false, animate = false)
+    }
+
+    /** Muestra la fila de la pestaña [key] (filas reutilizadas mientras no cambie su lista de canales). */
+    private fun selectTab(key: Char, focusRow: Boolean, animate: Boolean = true) {
+        val t = tabs.firstOrNull { it.key == key && it.list != null } ?: return
+        pendingKey = ' '
+        if (key != curTab) {
+            curTab = key
+            tabPills.forEach { (tb, p) -> p.selectedTab = tb.key == key }
+            val chs = t.list!!.invoke()
+            rowHost.removeAllViews()
+            rows.clear()
+            if (chs.isEmpty()) {
+                emptyText.text = when (key) {
+                    'R' -> "Aún no hay canales recientes."
+                    'F' -> "Aún no hay favoritos. Márcalos con la estrella de la ficha o en Ajustes."
+                    else -> "No hay canales de ${t.label.lowercase()} en tu lista."
+                }
+                rowHost.addView(emptyText)
+            } else {
+                val sig = chs.joinToString(",") { it.id }
+                val row = rowCache[key]?.takeIf { it.first == sig }?.second ?: newRow(key, chs).also { rowCache[key] = sig to it }
+                row.liveId = liveId
+                rowHost.addView(row, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+                rows += key to row
+                row.refreshFicha()
+                if (animate) { Ui.fadeIn(row, 6f, 160); row.animateCards(0) }
+            }
+            if (animate && chs.isEmpty()) Ui.fadeIn(emptyText, 6f, 160)
+        }
+        if (focusRow) rows.firstOrNull()?.second?.let { r ->
+            val k = r.cards.indexOfFirst { it.channel.id == liveId }
+            r.requestCard(if (savedSection == key && savedIdx >= 0) savedIdx else if (k >= 0) k else 0)
         }
     }
 
-    private fun section(key: Char, title: String, list: List<Channel>, at: Int = -1) {
+    private fun newRow(key: Char, list: List<Channel>): CardRow {
         val c = context
-        val t = Ui.text(c, title, 15f, Ui.TEXT_DIM, true)
-        if (at >= 0) content.addView(t, at) else content.addView(t)
-        if (key == 'F') favTitle = t
-        val row = CardRow(c, list, showNumber = true, radiusDp = 12f, safeLeftPx = c.dp(SAFE_DP),
+        return CardRow(c, list, showNumber = true, radiusDp = 12f, safeLeftPx = c.dp(SAFE_DP),
             onPick = { ch -> handler.removeCallbacks(autoHide); onZap(ch) },
             onFocusIdx = { i -> savedSection = key; savedIdx = i },
             actions = actions,
             onFavChanged = { _, _ -> post { refreshFavorites(key) } },
             rightEntersButtons = false)
-        row.liveId = liveId
-        val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            setMargins(-c.dp(SAFE_DP), 0, -c.dp(SAFE_DP), c.dp(6)) // a todo el ancho: 8 tarjetas + parte de la 9.ª
-        }
-        if (at >= 0) content.addView(row, at + 1, lp) else content.addView(row, lp)
-        rows += key to row
     }
 
+    private fun tabPill(key: Char): Ui.Pill? = tabPills.firstOrNull { it.first.key == key }?.second
+
     /**
-     * La fila Favoritos se rehace al momento al marcar/desmarcar desde una ficha (sin tocar Recientes ni mover el foco
-     * si el cambio vino de Recientes). Si vino de la propia fila Favoritos, el foco queda en la posición más cercana.
+     * Favoritos cambiados desde una ficha: la fila de Favoritos se rehace (al momento si está a la vista, conservando
+     * la posición del foco si el cambio vino de ella).
      */
     private fun refreshFavorites(from: Char) {
-        val favs = ChannelStore.favorites(context)
-        val old = rows.firstOrNull { it.first == 'F' }?.second
-        val oldIdx = old?.focusedIdx ?: -1
-        val hadFocus = old?.hasFocus() == true
-        old?.let { content.removeView(it); rows.removeAll { r -> r.first == 'F' } }
-        favTitle?.let { content.removeView(it) }; favTitle = null
-        if (favs.isNotEmpty()) {
-            section('F', "Favoritos", favs, at = favAnchor.coerceAtMost(content.childCount))
-            val r = rows.first { it.first == 'F' }.second
-            Ui.fadeIn(r, 6f, 160)
-            if (hadFocus || from == 'F') r.requestCard(oldIdx.coerceAtLeast(0).coerceAtMost(favs.size - 1))
-        } else if (hadFocus || from == 'F') {
-            rows.firstOrNull()?.second?.requestCard(0) ?: firstFocus?.requestFocus()
+        rowCache.remove('F')
+        if (curTab == 'F') {
+            val old = rows.firstOrNull()?.second
+            val oldIdx = old?.focusedIdx ?: -1
+            val hadFocus = old?.hasFocus() == true
+            curTab = ' '
+            selectTab('F', focusRow = false)
+            val r = rows.firstOrNull()?.second
+            if (hadFocus || from == 'F') { if (r != null) r.requestCard(oldIdx.coerceAtLeast(0).coerceAtMost(r.cards.size - 1)) else tabPill('F')?.requestFocus() }
         }
         onFavoritesChanged()
     }
-    /** Al abrir: el foco cae en el canal que se está viendo (primera fila que lo tenga); si no está, en la última posición. */
+
+    /** Al abrir: el foco cae en el canal que se está viendo (Favoritos, luego Recientes); si no está, en lo último elegido. */
     private fun focusInitial() {
-        // prioridad: Favoritos, luego Recientes
-        for ((_, r) in rows.sortedBy { if (it.first == 'F') 0 else 1 }) {
-            val k = r.cards.indexOfFirst { it.channel.id == liveId }
-            if (k >= 0) { r.requestCard(k); return }
+        val c = context
+        for (key in listOf('F', 'R')) {
+            val l = (if (key == 'F') ChannelStore.favorites(c) else ChannelStore.recents(c))
+            val k = l.indexOfFirst { it.id == liveId }
+            if (k >= 0) { selectTab(key, focusRow = false); rows.firstOrNull()?.second?.requestCard(k); return }
         }
-        val saved = rows.firstOrNull { it.first == savedSection }?.second
+        val r = rows.firstOrNull()?.second
         when {
-            saved != null && savedIdx >= 0 -> saved.requestCard(savedIdx)
-            rows.isNotEmpty() -> rows.first().second.requestCard(0)
-            else -> firstFocus?.requestFocus()
+            r != null && savedSection == curTab && savedIdx >= 0 -> r.requestCard(savedIdx)
+            r != null -> r.requestCard(0)
+            else -> (tabPill(curTab) ?: firstFocus)?.requestFocus()
         }
     }
 
     /** Reconstruye la barra (p. ej. al volver de Ajustes) conservando la tarjeta seleccionada. */
     fun rebuild() { build(); focusInitial() }
 
-    fun signature(): String = ChannelStore.recents(context).joinToString(",") { it.id } + "|" + ChannelStore.favorites(context).joinToString(",") { it.id }
+    fun signature(): String = ChannelStore.recents(context).joinToString(",") { it.id } + "|" + ChannelStore.favorites(context).joinToString(",") { it.id } + "|" + ChannelStore.load(context).size
 
     private val veil = ValueAnimator.ofInt(0, 255).apply {
         duration = 150; interpolator = Ui.DECEL
@@ -209,6 +282,24 @@ class ZapBarView(
                 val last = row.childCount - 1
                 if ((event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && idx == last) || (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && idx == 0)) return true
             }
+        }
+        // 0.8.12 pestañas: ABAJO desde una pestaña entra en la fila; ARRIBA desde una tarjeta vuelve a la pestaña elegida
+        val down = event.action == KeyEvent.ACTION_DOWN
+        val inTabs = pillRow?.findFocus() != null
+        val row = rows.firstOrNull()?.second
+        if (inTabs && event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+            if (down && event.repeatCount == 0) {
+                val f = pillRow?.findFocus()
+                val t = tabPills.firstOrNull { it.second === f }?.first
+                if (t?.list != null && t.key != curTab) { handler.removeCallbacks(selectPending); selectTab(t.key, focusRow = false) }
+                rows.firstOrNull()?.second?.let { r -> val k = r.cards.indexOfFirst { it.channel.id == liveId }; r.requestCard(if (savedSection == curTab && savedIdx >= 0) savedIdx else if (k >= 0) k else 0) }
+            }
+            return true
+        }
+        if (inTabs && event.keyCode == KeyEvent.KEYCODE_DPAD_UP) return true
+        if (row != null && row.hasFocus() && !row.inButtons && event.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+            if (down && event.repeatCount == 0) tabPill(curTab)?.requestFocus()
+            return true
         }
         if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
             if (event.action == KeyEvent.ACTION_UP && rows.none { it.second.backFromButtons() }) onClose()

@@ -185,10 +185,11 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         curtain = Curtain(this)
         root.addView(curtain, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         banner = BannerView(this, bannerActions)
-        banner.catchupProgress = { if (u7d != null) position().second else null }
+        banner.catchupProgress = { if (u7d != null) position().second else shiftPos()?.let { (p, d) -> if (d > 0) p.toFloat() / d else 0f } }
         banner.catchupPos = {
             val o = ottP; val p = u7d
-            if (o == null || p == null || !ottMode) null else {
+            if (p == null) shiftPos()
+            else if (o == null || !ottMode) null else {
                 val (lo, hi) = catchupBounds(o, p)
                 (o.positionMs() - lo).coerceIn(0, (hi - lo).coerceAtLeast(0)) to (hi - lo).coerceAtLeast(0)
             }
@@ -247,6 +248,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
                 if (started) startPlayback()
                 if (pendingGrid) { pendingGrid = false; if (panel == null && channels.isNotEmpty()) { Log.i(KEY, "Guía encolada: abro"); openGrid() } }
                 ui.postDelayed({ EpgDetails.refreshIfStale(app); EpgJob.schedule(app) }, 4000)
+                CacheJanitor.start(app) // 0.8.12: limpieza de caché al arrancar (a los 8 s) y cada 2 h
             }
         }.apply { name = "zaptv-init"; start() }
         Thread { OttPlayer.logDecoderLimits() }.apply { priority = Thread.MIN_PRIORITY; start() }
@@ -887,14 +889,14 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         val pos = posLabel(behind)
         val icon = if (trick > 0) R.drawable.ic_ff else R.drawable.ic_rew
         // 0.8.9: con la barra de U7D abajo, la pastilla solo dice la velocidad (sin segunda barra ni posición)
-        if (u7d != null && panel == null) seekOsd.show(icon, "x${Math.abs(trick)}", null, sticky = true, crossfade = first)
+        if ((u7d != null || liveShiftActive()) && panel == null) seekOsd.show(icon, "x${Math.abs(trick)}", null, sticky = true, crossfade = first)
         else seekOsd.show(icon, "x${Math.abs(trick)}  ·  $pos", f, sticky = true, crossfade = first)
         showCatchupBar(if (first) "velocidad" else "tick")
     }
 
     /** U7D: la barra del boceto acompaña al avance/retroceso y a la pausa (la pastilla de velocidad va encima). */
     private fun showCatchupBar(why: String = "tecla") {
-        if (u7d == null) return
+        if (u7d == null) { showLiveShiftBar(why); return }
         val ch = channels.getOrNull(idx) ?: return
         if (panel != null) return
         // 0.8.9b: en pausa o avance/retroceso la barra del boceto se queda fija; si no, 6 s
@@ -939,7 +941,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         if (!canShift()) { seekOsd.show(icon, "En directo", null, false); return }
         val (behind, f) = position()
         val lbl = if (u7d != null) posLabel(behind) else fmtBehind(behind)
-        if (u7d != null && panel == null) seekOsd.show(icon, if (paused) "En pausa" else "Reproduciendo", null, sticky = paused)
+        if ((u7d != null || liveShiftActive()) && panel == null) seekOsd.show(icon, if (paused) "En pausa" else "Reproduciendo", null, sticky = paused)
         else seekOsd.show(icon, if (paused) "En pausa · ${lbl.removePrefix("En directo")}".trimEnd(' ', '·') else lbl, f, sticky = paused)
         showCatchupBar(if (paused) "pausa" else "reanudar")
     }
@@ -969,6 +971,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         cancelTrick()
         if (ottMode) { ott.goLive(); ott.setPaused(false) } else { tsSeek(System.currentTimeMillis()); tv.timeShiftResume() }
         paused = false
+        endLiveShiftBar("directo")
         seekOsd.show(R.drawable.ic_live, "En directo", 1f, false)
     }
 
@@ -1292,7 +1295,57 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         seekOsd.showLoading(R.drawable.ic_history, "Últimos 7 días · ${CatchupStore.dayShort(p.startMs)} ${Ui.hm(p.startMs)} · ${p.title}", "Este programa no está disponible en Últimos 7 días")
     }
 
-    private fun clearCatchup() { u7d = null; u7dSeekPending = false; banner.catchup = null }
+    private fun clearCatchup() { u7d = null; u7dSeekPending = false; banner.catchup = null; shiftProg = null }
+
+    // ---- 0.8.12: directo en pausa / retroceso / avance con la interfaz de U7D (Figma 28-933) ----
+    /** Programa del directo en diferido que muestra la barra U7D (el que se emitía en la posición de reproducción). */
+    private var shiftProg: Program? = null
+
+    /** Directo (no U7D) en pausa o con velocidad, en una fuente que permite desplazarse. */
+    private fun liveShiftActive() = u7d == null && (paused || trick != 0) && canShift()
+
+    /** Hora real de lo que se ve (reloj menos el retraso respecto al directo). */
+    private fun liveWall(): Long = System.currentTimeMillis() - position().first
+
+    /** Posición y duración dentro del programa en diferido, para la barra U7D. */
+    private fun shiftPos(): Pair<Long, Long>? {
+        val p = shiftProg ?: return null
+        if (u7d != null) return null
+        val d = (p.endMs - p.startMs).coerceAtLeast(1)
+        return (liveWall() - p.startMs).coerceIn(0, d) to d
+    }
+
+    /** Programa de la EPG que se emitía a la hora [wall]; sin EPG, la ventana de diferido hasta ahora con el nombre del canal. */
+    private fun programAt(ch: Channel, wall: Long): Program {
+        EpgStore.programs(this, ch.id).firstOrNull { it.startMs <= wall && wall < it.endMs }?.let { return it }
+        val now = System.currentTimeMillis()
+        val w = (ottP?.takeIf { ottMode }?.windowMs() ?: 0L).coerceAtLeast(now - wall + 60_000)
+        return Program(ch.name, now - w, now, null)
+    }
+
+    private fun showLiveShiftBar(why: String) {
+        val ch = channels.getOrNull(idx) ?: return
+        if (panel != null) return
+        if (!liveShiftActive()) { endLiveShiftBar(why); return }
+        val wall = liveWall()
+        val old = shiftProg
+        val p = if (old != null && wall >= old.startMs && wall < old.endMs) old else programAt(ch, wall)
+        shiftProg = p
+        banner.catchup = ch.id to p
+        val hold = 3_600_000L // fija mientras dure la pausa o la velocidad
+        val poke = banner.catchupShowing && old === p
+        if (poke) { banner.pokeCatchup(); banner.keepFor(hold) } else banner.show(ch, hold)
+        if (!(poke && why == "tick")) Log.i(KEY, "barra U7D en diferido ${if (poke) "refresco" else "mostrar"} ($why) ${p.title} ${Ui.hm(p.startMs)}-${Ui.hm(p.endMs)} pos=${Ui.hm(wall)} trick=x$trick paused=$paused ott=$ottMode")
+    }
+
+    /** Vuelta a x1 o al directo: la barra se queda 3 s y el banner vuelve a ser el normal en la siguiente apertura. */
+    private fun endLiveShiftBar(why: String) {
+        if (shiftProg == null || u7d != null) return
+        shiftProg = null
+        banner.catchup = null
+        if (banner.catchupShowing) banner.keepFor(3_000)
+        Log.i(KEY, "barra U7D en diferido: fin ($why)")
+    }
 
     /** Fin de U7D (Atrás, "Volver al directo", final del programa o error): directo del mismo canal. */
     private fun exitCatchup(note: String? = null) {

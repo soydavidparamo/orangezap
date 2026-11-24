@@ -34,6 +34,7 @@ object Ui {
     const val TEXT_DIM = 0xFF9AA0B4.toInt()
     const val TEXT_SOFT = 0xFFD5D8E4.toInt()
     const val ACCENT = 0xFFFF7900.toInt() // naranja Orange
+    const val TAB_SELECTED = 0x66FFFFFF // pestaña elegida sin foco (blanco 40 %)
     const val FILL = 0x33FFFFFF          // blanco 20 %: botones, pistas de progreso, celdas
     const val STROKE = 0x33FFFFFF
     const val ANIM_MS = 160L
@@ -201,6 +202,9 @@ object Ui {
             color = Color.WHITE; textSize = c.dpf(9f); typeface = font(c, true); fontFeatureSettings = TNUM; textAlign = android.graphics.Paint.Align.CENTER
         }
         private val badgeRect = android.graphics.RectF()
+        /** 0.8.12: pestaña elegida sin foco (sistema de pestañas de la pantalla principal, Figma 5-122). */
+        var selectedTab = false
+            set(v) { field = v; if (!isFocused) background = rounded(if (v) TAB_SELECTED else FILL, radius) }
         var enabledAction = true
             set(v) { field = v; isFocusable = v; alpha = if (v) 1f else 0.4f }
 
@@ -222,7 +226,7 @@ object Ui {
             shadow(this)
             setIcon(false)
             setOnFocusChangeListener { v, f ->
-                background = rounded(if (f) Color.WHITE else FILL, radius)
+                background = rounded(if (f) Color.WHITE else if (selectedTab) TAB_SELECTED else FILL, radius)
                 setTextColor(if (f) Color.BLACK else TEXT)
                 setIcon(f)
                 // foco: rebote leve de escala y la sombra crece (elevación); al salir, vuelta suave

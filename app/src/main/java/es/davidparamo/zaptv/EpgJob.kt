@@ -14,6 +14,7 @@ class EpgJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         worker = Thread {
             val ok = try { EpgDetails.refreshEpg(applicationContext) } catch (_: Exception) { false }
+            try { CacheJanitor.run(applicationContext, "trabajo EPG") } catch (_: Exception) {}
             jobFinished(params, !ok)
         }.apply { name = "zaptv-epg"; priority = Thread.MIN_PRIORITY; start() }
         return true

@@ -37,6 +37,8 @@ object ImageCache {
         io.execute {
             val file = File(File(app.cacheDir, "img").apply { mkdirs() }, key(url)) // SHA-1 y E/S fuera del hilo de UI
             var bmp = decode(file, maxPx)
+            // 0.8.12: "toque" del fichero al usarlo: CacheJanitor borra por LRU (lo menos usado primero)
+            if (bmp != null && System.currentTimeMillis() - file.lastModified() > 3_600_000L) file.setLastModified(System.currentTimeMillis())
             if (bmp == null) {
                 val synced = synchronized(pending) { pending.add(url) }
                 if (synced) {
