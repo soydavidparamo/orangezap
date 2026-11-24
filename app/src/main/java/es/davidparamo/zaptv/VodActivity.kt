@@ -64,6 +64,12 @@ class VodActivity : Activity() {
         load()
     }
 
+    /** Suelta los bitmaps de la interfaz antes de volver al directo (memoria gráfica compartida con el vídeo en nexus). */
+    private fun releaseImages() {
+        fun walk(v: View) { if (v is ImageView) v.setImageDrawable(null); if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i)) }
+        walk(root)
+    }
+
     override fun onDestroy() { gone = true; io.shutdownNow(); ui.removeCallbacksAndMessages(null); super.onDestroy() }
 
     // ---------------- filas ----------------
@@ -245,7 +251,7 @@ class VodActivity : Activity() {
         Ui.fadeIn(col, 10f, 180)
         if (item.kind == 'M') {
             val play = Ui.Pill(c, "Reproducir", R.drawable.ic_play, large = true)
-            play.onPress { startActivity(Intent(c, VodPlayerActivity::class.java).putExtra("id", item.id).putExtra("title", item.title)) }
+            play.onPress { startActivity(Intent(c, VodPlayerActivity::class.java).putExtra("id", item.id).putExtra("title", item.title).putStringArrayListExtra("svc", ArrayList(item.services))) }
             buttons.addView(play)
             play.requestFocus()
         } else {
@@ -261,38 +267,43 @@ class VodActivity : Activity() {
                 Log.i(TAG, "serie ${item.id}: ${ss.size} temporadas")
                 ui.post {
                     if (detail !== d) return@post
-                    msg.text = if (ss.isEmpty()) "Esta serie no tiene temporadas disponibles." else ""
+                    msg.text = if (ss.isEmpty()) "Esta serie no tiene temporadas disponibles." else "Abajo: episodios"
+                    val seasonPills = ArrayList<View>()
                     ss.forEachIndexed { i, (sid, name, num) ->
                         val p = Ui.Pill(c, name.ifBlank { "Temporada $num" }, 0, large = true)
-                        p.onPress { loadEpisodes(sid, eps, msg, d) }
+                        p.onPress { loadEpisodes(sid, eps, msg, d, item, seasonPills) }
+                        seasonPills += p
                         seasons.addView(p, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = c.dp(6) })
-                        if (i == 0) { p.requestFocus(); loadEpisodes(sid, eps, msg, d) }
+                        if (i == 0) { p.requestFocus(); loadEpisodes(sid, eps, msg, d, item, seasonPills) }
                     }
                 }
             }
         }
     }
 
-    private fun loadEpisodes(seasonId: String, eps: LinearLayout, msg: TextView, d: View) {
+    private var firstEp = View.NO_ID
+    private fun loadEpisodes(seasonId: String, eps: LinearLayout, msg: TextView, d: View, item: VodItem, seasons: List<View>) {
         val c = this
         eps.removeAllViews(); msg.text = "Cargando episodios…"
         io.execute {
             val list = try { api.vodEpisodes(seasonId) } catch (e: Exception) { ui.post { msg.text = "No se pudieron cargar los episodios: ${e.message}" }; return@execute }
-            Log.i(TAG, "temporada $seasonId: ${list.size} episodios")
+            Log.i(TAG, "temporada $seasonId: ${list.size} episodios, con imagen ${list.count { it.land != null || it.poster != null }}")
             ui.post {
                 if (detail !== d) return@post
-                msg.text = if (list.isEmpty()) "No hay episodios disponibles." else ""
+                msg.text = if (list.isEmpty()) "No hay episodios disponibles." else "${list.size} episodios · abajo para elegir"
                 for (e in list) {
                     val f = FrameLayout(c).apply { isFocusable = true; background = Ui.rounded(0xFF1A1C24.toInt(), c.dpf(8f)); clipToOutline = true }
                     val img = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
                     f.addView(img, FrameLayout.LayoutParams(-1, -1))
                     f.addView(View(c).apply { background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x00000000, 0xE0000000.toInt())) }, FrameLayout.LayoutParams(-1, c.dp(50), Gravity.BOTTOM))
-                    f.addView(Ui.text(c, "${e.episode}. ${e.title}", 11f, Ui.TEXT, true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(c.dp(8), 0, c.dp(8), c.dp(6)) })
+                    f.addView(Ui.text(c, "T${e.season} E${e.episode} · ${e.title}", 11f, Ui.TEXT, true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(c.dp(8), 0, c.dp(8), c.dp(6)) })
                     val ring = View(c).apply { background = Ui.rounded(0, c.dpf(8f), Color.WHITE, c.dp(2)); visibility = View.INVISIBLE }
                     f.addView(ring, FrameLayout.LayoutParams(-1, -1))
                     ImageCache.get(c, e.land ?: e.poster, c.dp(200)) { b -> if (b != null) img.setImageBitmap(b) }
                     f.setOnFocusChangeListener { v, has -> v.animate().scaleX(if (has) 1.08f else 1f).scaleY(if (has) 1.08f else 1f).setDuration(140).start(); ring.visibility = if (has) View.VISIBLE else View.INVISIBLE }
-                    f.setOnClickListener { startActivity(Intent(c, VodPlayerActivity::class.java).putExtra("id", e.id).putExtra("title", "${e.title}")) }
+                    f.setOnClickListener { startActivity(Intent(c, VodPlayerActivity::class.java).putExtra("id", e.id).putExtra("title", "${item.title} · T${e.season} E${e.episode} · ${e.title}").putStringArrayListExtra("svc", ArrayList(e.services))) }
+                    f.id = View.generateViewId()
+                    if (eps.childCount == 0) { firstEp = f.id; seasons.forEach { it.nextFocusDownId = f.id } }
                     eps.addView(f, LinearLayout.LayoutParams(c.dp(176), c.dp(99)).apply { rightMargin = c.dp(14) })
                 }
             }
@@ -310,7 +321,7 @@ class VodActivity : Activity() {
         val k = event.keyCode
         if (k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_ESCAPE) {
             if (event.action == KeyEvent.ACTION_UP) {
-                if (!closeDetail()) { Log.i(TAG, "Atrás en filas: vuelta a la pantalla de inicio"); ZapState.wantHome = true; finish() }
+                if (!closeDetail()) { Log.i(TAG, "Atrás en filas: vuelta a la pantalla de inicio"); ZapState.wantHome = true; releaseImages(); finish(); overridePendingTransition(0, 0) }
             }
             return true
         }

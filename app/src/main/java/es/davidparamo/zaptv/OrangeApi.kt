@@ -19,6 +19,8 @@ data class VodItem(
     val kind: Char, val id: String, val title: String, val desc: String = "", val year: Int = 0, val durMin: Int = 0,
     val poster: String? = null, val land: String? = null, val provider: String = "", val genre: String = "",
     val rating: String = "", val season: Int = 0, val episode: Int = 0,
+    /** Servicios (securityGroups tipo Service) que dan acceso: se comparan con los SVOD contratados. */
+    val services: List<String> = emptyList(),
 )
 
 data class VodPlayback(val url: String, val token: String?, val licenseUrl: String?, val mime: String?)
@@ -386,11 +388,39 @@ class OrangeApi(context: Context) {
             val u = if (v.startsWith("https")) v else API_RTV + "images" + (if (v.startsWith("/")) v else "/$v")
             when (a.optString("name")) {
                 "VERTICAL" -> poster = poster ?: u
-                "cover_16_9", "HORIZONTAL", "COVER_16_9" -> land = land ?: u
+                "cover_16_9", "HORIZONTAL", "COVER_16_9", "BACKGROUND", "background" -> land = land ?: u
                 "cover_4_3", "COVER5_1", "APP_SLSHOW_3" -> thumb = thumb ?: u
             }
         }
         return (poster ?: thumb ?: land) to (land ?: thumb ?: poster)
+    }
+
+    private fun svc(a: JSONArray?): List<String> = if (a == null) emptyList() else (0 until a.length()).mapNotNull { a.optJSONObject(it) }
+        .filter { it.optString("type").equals("Service", true) }.map { it.optString("externalId") }.filter { it.isNotBlank() }
+
+    /** SVOD contratados por el hogar (GetHouseholdServiceList, solo lectura; caché 6 h). */
+    fun entitlements(): Set<String> {
+        val arr = cachedJson("services", API_RTV + "GetHouseholdServiceList?client=json", "Servicios").optJSONArray("response") ?: JSONArray()
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.filter { it.optString("model") == "SVOD" }.map { it.optString("externalId") }.toSet()
+    }
+
+    /** Quita números largos (ids de película/hogar) de los mensajes de Orange antes de mostrarlos o registrarlos. */
+    fun clean(m: String): String = m.replace(Regex("\\b\\d{6,}\\b"), "…")
+
+    /**
+     * Ticket de visionado bajo SUSCRIPCIÓN (subscription=true, como la app de Orange y el addon al pulsar Ver).
+     * Solo se llama si el título está en un SVOD contratado (nunca alquiler/compra).
+     */
+    fun vodOrder(videoId: String): String {
+        val serial = OrangeAccount.serial(c)
+        val url = API_RTV + "OrderVideo?client=json&external_video_id=${enc(videoId)}&subscription=true&viewing_method=streaming&model_external_id=$DEVICE_TYPE&terminal_identifier=${enc(serial)}"
+        val r = http(url, cookie())
+        val o = try { JSONObject(r.body) } catch (_: Exception) { null }
+        val resp = o?.opt("response")
+        val st = (resp as? JSONObject)?.optString("status")?.ifBlank { null } ?: o?.optString("status")?.ifBlank { null } ?: "?"
+        val msg = (resp as? JSONObject)?.optString("message")?.ifBlank { null } ?: o?.optString("message")?.ifBlank { null } ?: ""
+        Log.i("ZapTV-VOD", "OrderVideo (suscripción) $videoId: HTTP ${r.code} estado=$st ${clean(msg).take(200)}")
+        return clean(msg)
     }
 
     private fun genres(a: JSONArray?): String = if (a == null) "" else (0 until minOf(a.length(), 2)).mapNotNull { a.optJSONObject(it)?.optString("name")?.takeIf { s -> s.isNotBlank() } }.joinToString(", ")
@@ -408,12 +438,12 @@ class OrangeApi(context: Context) {
                     val s = d.optJSONObject("tvShowSeries") ?: continue
                     val (p, l) = art(s.optJSONArray("attachments"))
                     out += VodItem('S', s.optString("externalId"), s.optString("name"), s.optString("description"), s.optInt("year"),
-                        poster = p, land = l, provider = d.optString("contentProvider"), genre = genres(s.optJSONArray("genreEntityList")), rating = d.optString("prName").removePrefix("ML_"))
+                        poster = p, land = l, provider = d.optString("contentProvider"), genre = genres(s.optJSONArray("genreEntityList")), rating = d.optString("prName").removePrefix("ML_"), services = svc(d.optJSONArray("securityGroups")))
                 }
                 "SVOD_SERVICE" -> {
                     val (p, l) = art(d.optJSONArray("attachments"))
                     out += VodItem('M', d.optString("externalId"), d.optString("name"), d.optString("description"), d.optInt("year"), (d.optLong("duration") / 60_000L).toInt(),
-                        poster = p, land = l, provider = d.optString("contentProvider"), genre = genres(d.optJSONArray("genreEntityList")), rating = d.optString("prName").removePrefix("ML_"))
+                        poster = p, land = l, provider = d.optString("contentProvider"), genre = genres(d.optJSONArray("genreEntityList")), rating = d.optString("prName").removePrefix("ML_"), services = svc(d.optJSONArray("securityGroups")))
                 }
             }
         }
@@ -431,11 +461,12 @@ class OrangeApi(context: Context) {
         val out = ArrayList<VodItem>()
         for (i in 0 until arr.length()) {
             val d = arr.optJSONObject(i) ?: continue
-            val vid = d.optJSONArray("uniqueVideos")?.optJSONObject(0)?.optString("externalId")?.ifBlank { null } ?: continue
+            val uv = d.optJSONArray("uniqueVideos")?.optJSONObject(0)
+            val vid = uv?.optString("externalId")?.ifBlank { null } ?: continue
             val ref = d.optJSONObject("tvShowReference")
             val (p, l) = art(d.optJSONArray("attachments"))
             out += VodItem('E', vid, d.optString("name"), d.optString("description"), d.optInt("year"), (d.optLong("duration") / 60_000L).toInt(),
-                poster = p, land = l, season = ref?.optInt("seasonNumber") ?: 0, episode = ref?.optInt("episodeNumber") ?: 0)
+                poster = p, land = l, season = ref?.optInt("seasonNumber") ?: 0, episode = ref?.optInt("episodeNumber") ?: 0, services = svc(uv.optJSONArray("securityGroups")))
         }
         return out.sortedBy { it.episode }
     }
@@ -449,7 +480,7 @@ class OrangeApi(context: Context) {
         val resp = o.optJSONObject("response")
         if (resp == null || resp.optString("status") == "FAILURE" || resp.optString("url").isBlank()) {
             val msg = resp?.optString("message")?.ifBlank { null } ?: o.optString("message").ifBlank { null } ?: "HTTP ${r.code}"
-            Log.w("ZapTV-VOD", "GetVideoPlayingInfo $videoId: HTTP ${r.code} ${msg.take(300)}")
+            Log.w("ZapTV-VOD", "GetVideoPlayingInfo $videoId: HTTP ${r.code} ${clean(msg).take(300)}")
             throw OrangeException(msg)
         }
         val u = resp.optString("url")

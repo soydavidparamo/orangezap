@@ -40,7 +40,7 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
         val root = FrameLayout(c).apply { setBackgroundColor(0xFF000000.toInt()) }
         surface = SurfaceView(c)
         root.addView(surface, FrameLayout.LayoutParams(-1, -1))
-        center = Ui.text(c, "Cargando…", 16f, Ui.TEXT, true).apply { gravity = Gravity.CENTER; setPadding(c.dp(40), 0, c.dp(40), 0) }
+        center = Ui.text(c, "Cargando «${intent.getStringExtra("title") ?: ""}»…", 16f, Ui.TEXT, true).apply { gravity = Gravity.CENTER; setPadding(c.dp(40), 0, c.dp(40), 0) }
         root.addView(center, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
         osd = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
@@ -63,7 +63,7 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
         val p = OttPlayer(this, surface, this)
         player = p
         Log.i(VodActivity.TAG, "reproducir VOD $videoId «${title.text}»")
-        p.playVod(videoId)
+        p.playVod(videoId, intent.getStringArrayListExtra("svc") ?: emptyList())
         showOsd()
         ui.post(tick)
     }
@@ -98,11 +98,15 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
     }
     override fun onOttBuffering() {}
     override fun onOttError(msg: String) {
-        val m = msg.removePrefix(OttPlayer.SOURCE_PREFIX)
+        val m = OrangeApi(this).clean(msg.removePrefix(OttPlayer.SOURCE_PREFIX))
         Log.w(VodActivity.TAG, "VOD $videoId: error de reproducción: $m")
+        val why = when {
+            m.contains("ticket", true) -> "Orange no ha concedido el visionado de este título (sin ticket de reproducción)."
+            else -> m
+        }
         center.visibility = View.VISIBLE
-        center.text = "No se puede reproducir este contenido.\n$m"
-        osd.alpha = 1f
+        center.text = "No se puede reproducir «${title.text}»\n\n$why\n\nPulsa Atrás para volver a la ficha."
+        osd.visibility = View.GONE
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {

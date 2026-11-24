@@ -97,6 +97,7 @@ class OttPlayer(context: Context, private val surface: android.view.View, privat
         const val PIP_UNSUPPORTED = "PIP_UNSUPPORTED"
         /** Prefijo de los errores al obtener la fuente (Orange no da el canal por Internet), frente a errores del reproductor. */
         const val SOURCE_PREFIX = "SRC:"
+        const val NOT_INCLUDED = "No está incluido en los paquetes que tienes contratados en Orange."
 
         /** Capacidades reales del hardware (instancias simultáneas por decodificador AVC), para el log ZapTV-PIP. */
         fun logDecoderLimits() {
@@ -174,7 +175,7 @@ class OttPlayer(context: Context, private val surface: android.view.View, privat
     private val vodLicense = HashMap<String, String?>()
 
     /** 0.8.18: vídeo bajo demanda (GetVideoPlayingInfo con el dispositivo propio) por el mismo camino que el directo. */
-    fun playVod(videoId: String) {
+    fun playVod(videoId: String, services: List<String> = emptyList()) {
         val g = ++gen
         t0 = android.os.SystemClock.elapsedRealtime()
         startOver = null; lowest = false; frozenRetried = false
@@ -185,7 +186,16 @@ class OttPlayer(context: Context, private val surface: android.view.View, privat
             if (g != gen) return@execute
             try {
                 if (!OrangeAccount.deviceRegistered(c)) api.ensureDevice()
-                val pb = api.vodPlayback(videoId)
+                val pb = try { api.vodPlayback(videoId) } catch (e: OrangeException) {
+                    if (e.message?.contains("ticket", true) != true) throw e
+                    // Sin ticket: se pide bajo suscripción solo si el título está en un SVOD contratado
+                    val ent = try { api.entitlements() } catch (x: Exception) { Log.w("ZapTV-VOD", "servicios: ${x.message}"); emptySet() }
+                    val hit = services.filter { it in ent }
+                    Log.i("ZapTV-VOD", "VOD $videoId sin ticket: servicios del título ${services.joinToString(",")}; contratados que coinciden: ${hit.joinToString(",").ifBlank { "ninguno" }} (SVOD contratados: ${ent.size})")
+                    if (hit.isEmpty()) throw OrangeException(NOT_INCLUDED)
+                    val m = api.vodOrder(videoId)
+                    try { api.vodPlayback(videoId) } catch (e2: OrangeException) { throw OrangeException(api.clean(e2.message ?: "") + if (m.isNotBlank()) " (OrderVideo: $m)" else "") }
+                }
                 vodLicense[id] = pb.licenseUrl
                 val (u, code) = resolve(pb.url, 2)
                 val url = u ?: throw OrangeException("Orange rechaza el manifiesto VOD (HTTP $code)")
@@ -193,7 +203,7 @@ class OttPlayer(context: Context, private val surface: android.view.View, privat
                 Log.i(OrangeApi.TAG, "VOD $videoId: $mime ${describe(url)} drm=${pb.token != null}")
                 main.post { if (g == gen) start(id, Source(url, mime, pb.token)) }
             } catch (e: Exception) {
-                Log.w("ZapTV-VOD", "VOD $videoId: ${e.message}")
+                Log.w("ZapTV-VOD", "VOD $videoId: ${api.clean(e.message ?: "")}")
                 main.post { if (g == gen) listener.onOttError(SOURCE_PREFIX + (e.message ?: e.javaClass.simpleName)) }
             }
         }
