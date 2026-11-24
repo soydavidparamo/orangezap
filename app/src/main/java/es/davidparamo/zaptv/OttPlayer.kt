@@ -170,6 +170,37 @@ class OttPlayer(context: Context, private val surface: android.view.View, privat
     private var tSrc = 0L
     private var ffLogged = false
 
+    /** 0.8.18: licencia de la reproducción VOD en curso (URL de Orange) por id "vod:<externalId>". */
+    private val vodLicense = HashMap<String, String?>()
+
+    /** 0.8.18: vídeo bajo demanda (GetVideoPlayingInfo con el dispositivo propio) por el mismo camino que el directo. */
+    fun playVod(videoId: String) {
+        val g = ++gen
+        t0 = android.os.SystemClock.elapsedRealtime()
+        startOver = null; lowest = false; frozenRetried = false
+        releasePlayer()
+        val id = "vod:$videoId"
+        channelId = id
+        io.execute {
+            if (g != gen) return@execute
+            try {
+                if (!OrangeAccount.deviceRegistered(c)) api.ensureDevice()
+                val pb = api.vodPlayback(videoId)
+                vodLicense[id] = pb.licenseUrl
+                val (u, code) = resolve(pb.url, 2)
+                val url = u ?: throw OrangeException("Orange rechaza el manifiesto VOD (HTTP $code)")
+                val mime = pb.mime ?: if (".m3u8" in url) MimeTypes.APPLICATION_M3U8 else MimeTypes.APPLICATION_MPD
+                Log.i(OrangeApi.TAG, "VOD $videoId: $mime ${describe(url)} drm=${pb.token != null}")
+                main.post { if (g == gen) start(id, Source(url, mime, pb.token)) }
+            } catch (e: Exception) {
+                Log.w("ZapTV-VOD", "VOD $videoId: ${e.message}")
+                main.post { if (g == gen) listener.onOttError(SOURCE_PREFIX + (e.message ?: e.javaClass.simpleName)) }
+            }
+        }
+    }
+
+    fun durationMs(): Long = player?.duration?.takeIf { it != C.TIME_UNSET } ?: 0
+
     fun play(id: String, startOverPid: String? = null) {
         val g = ++gen
         t0 = android.os.SystemClock.elapsedRealtime()
@@ -284,6 +315,11 @@ class OttPlayer(context: Context, private val surface: android.view.View, privat
             provisioning.executeProvisionRequest(uuid, request)
         override fun executeKeyRequest(uuid: UUID, request: ExoMediaDrm.KeyRequest): ByteArray {
             var t = token
+            if (id.startsWith("vod:")) {
+                if (t == null || t in used) { val pb = api.vodPlayback(id.removePrefix("vod:")); vodLicense[id] = pb.licenseUrl; t = pb.token ?: throw OrangeException("Sin token VOD"); token = t }
+                used += t
+                return api.vodLicense(t, vodLicense[id], request.data)
+            }
             if (t == null || t in used) { t = api.livePlayback(id).token ?: throw OrangeException("Sin casToken"); token = t }
             used += t
             return api.license(t, request.data)

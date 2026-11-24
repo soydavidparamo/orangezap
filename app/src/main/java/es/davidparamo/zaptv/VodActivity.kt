@@ -1,0 +1,319 @@
+package es.davidparamo.zaptv
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import java.util.concurrent.Executors
+
+/**
+ * 0.8.18: contenidos bajo demanda de las pestañas Cine / Series / Deportes (Figma 5-122), con navegación "tipo Netflix":
+ * destacado arriba (imagen apaisada, título, datos y sinopsis del elemento enfocado), filas horizontales de carteles por
+ * categoría, foco con escala, y ficha de detalle (sinopsis, Reproducir; en series, temporadas y episodios).
+ * Atrás: ficha -> filas -> pantalla de inicio (PlayerActivity abre la barra de inicio al volver).
+ */
+class VodActivity : Activity() {
+    companion object {
+        const val TAG = "ZapTV-VOD"
+        const val EXTRA_SECTION = "section"
+        private val SPORT = Regex("deport|sport|fútbol|futbol|tenis|motor|boxeo|nba|golf|ciclismo|atletismo|olímp|combate", RegexOption.IGNORE_CASE)
+        fun sectionName(s: Char) = when (s) { 'C' -> "Cine"; 'S' -> "Series"; else -> "Deportes" }
+    }
+
+    private val ui = Handler(Looper.getMainLooper())
+    private val io = Executors.newFixedThreadPool(3)
+    private lateinit var api: OrangeApi
+    private var section = 'C'
+    private lateinit var root: FrameLayout
+    private lateinit var browse: FrameLayout
+    private lateinit var heroImg: ImageView
+    private lateinit var heroTitle: TextView
+    private lateinit var heroMeta: TextView
+    private lateinit var heroDesc: TextView
+    private lateinit var rowsScroll: ScrollView
+    private lateinit var rowsCol: LinearLayout
+    private lateinit var status: TextView
+    private var detail: FrameLayout? = null
+    private var heroItem: VodItem? = null
+    private var firstCard: View? = null
+    private var lastFocused: View? = null
+    @Volatile private var gone = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        api = OrangeApi(applicationContext)
+        section = intent.getStringExtra(EXTRA_SECTION)?.firstOrNull() ?: 'C'
+        root = FrameLayout(this).apply { setBackgroundColor(0xFF05060A.toInt()) }
+        setContentView(root)
+        buildBrowse()
+        load()
+    }
+
+    override fun onDestroy() { gone = true; io.shutdownNow(); ui.removeCallbacksAndMessages(null); super.onDestroy() }
+
+    // ---------------- filas ----------------
+    private fun buildBrowse() {
+        val c = this
+        browse = FrameLayout(c)
+        root.addView(browse, FrameLayout.LayoutParams(-1, -1))
+        // Destacado: imagen apaisada a la derecha (60 % del ancho) con velo hacia la izquierda y hacia abajo
+        heroImg = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0f }
+        browse.addView(heroImg, FrameLayout.LayoutParams(c.dp(600), c.dp(338), Gravity.TOP or Gravity.END))
+        browse.addView(View(c).apply { background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFF05060A.toInt(), 0xE605060A.toInt(), 0x0005060A)) },
+            FrameLayout.LayoutParams(c.dp(420), c.dp(338), Gravity.TOP or Gravity.END).apply { rightMargin = c.dp(180) })
+        browse.addView(View(c).apply { background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x0005060A, 0xFF05060A.toInt())) },
+            FrameLayout.LayoutParams(-1, c.dp(140), Gravity.TOP).apply { topMargin = c.dp(200) })
+        val head = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(LinearLayout(c).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                addView(ImageView(c).apply { setImageResource(R.drawable.ic_orangezap_mark) }, LinearLayout.LayoutParams(c.dp(22), c.dp(22)))
+                addView(Ui.spacer(c, c.dp(10), 1))
+                addView(Ui.text(c, "OrangeZap", 18f, Ui.TEXT, true))
+                addView(Ui.text(c, "  ·  ${sectionName(section)}", 18f, Ui.ACCENT, true))
+            })
+            heroTitle = Ui.text(c, "", 30f, Ui.TEXT, true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }
+            addView(heroTitle, LinearLayout.LayoutParams(c.dp(460), -2).apply { topMargin = c.dp(26) })
+            heroMeta = Ui.text(c, "", 13f, Ui.TEXT_DIM)
+            addView(heroMeta, LinearLayout.LayoutParams(-2, -2).apply { topMargin = c.dp(6) })
+            heroDesc = Ui.text(c, "", 14f, 0xFFD5D8E2.toInt()).apply { maxLines = 4; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.15f) }
+            addView(heroDesc, LinearLayout.LayoutParams(c.dp(440), -2).apply { topMargin = c.dp(10) })
+        }
+        browse.addView(head, FrameLayout.LayoutParams(-2, -2).apply { leftMargin = c.dp(48); topMargin = c.dp(32) })
+        // Filas: desde 300 dp; la fila enfocada sube hasta arriba de esta zona
+        rowsScroll = ScrollView(c).apply { isVerticalScrollBarEnabled = false; isFocusable = false; clipChildren = false; clipToPadding = false; overScrollMode = View.OVER_SCROLL_NEVER; isSmoothScrollingEnabled = true }
+        rowsCol = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false; setPadding(0, c.dp(4), 0, c.dp(260)) }
+        rowsScroll.addView(rowsCol)
+        browse.addView(rowsScroll, FrameLayout.LayoutParams(-1, -1).apply { topMargin = c.dp(292) })
+        status = Ui.text(c, "Cargando ${sectionName(section).lowercase()}…", 15f, Ui.TEXT_DIM)
+        browse.addView(status, FrameLayout.LayoutParams(-2, -2).apply { leftMargin = c.dp(48); topMargin = c.dp(310) })
+    }
+
+    /** Raíces por sección (catálogo de Orange: TV Play y SkyShowtime; Deportes: subcategorías deportivas). */
+    private fun roots(): List<String> = when (section) {
+        'C' -> listOf("TVPLAY_14028", "SKY_10016")
+        'S' -> listOf("SKY_10026", "SKY_10035", "SKY_10038")
+        else -> listOf("SKY_10001")
+    }
+
+    private fun load() {
+        val t0 = System.currentTimeMillis()
+        io.execute {
+            val heads = ArrayList<VodItem>()
+            try {
+                for (r in roots()) {
+                    val l = api.vodList(r)
+                    val h = l.filter { it.kind == 'H' }
+                    if (section == 'D') heads += h.filter { SPORT.containsMatchIn(it.title) }
+                    else if (h.isNotEmpty()) heads += h else if (l.isNotEmpty()) heads += VodItem('H', r, sectionName(section))
+                }
+            } catch (e: Exception) { Log.w(TAG, "raíces ${roots()}: ${e.message}"); ui.post { status.text = "No se pudo cargar el catálogo: ${e.message}" }; return@execute }
+            Log.i(TAG, "sección ${sectionName(section)}: ${heads.size} filas (${heads.take(12).joinToString { it.title }}) en ${System.currentTimeMillis() - t0} ms")
+            if (heads.isEmpty()) { ui.post { status.text = if (section == 'D') "Tu oferta de Orange no tiene deportes bajo demanda ahora mismo." else "No hay contenidos en esta sección." }; return@execute }
+            // Filas en orden; cada una se pinta en cuanto llega (sin esperar a todas)
+            val seen = HashSet<String>()
+            heads.take(18).forEachIndexed { i, h ->
+                if (gone) return@execute
+                try {
+                    var items = api.vodList(h.id).filter { it.kind == 'M' || it.kind == 'S' }
+                    if (items.isEmpty()) items = api.vodList(h.id).filter { it.kind == 'H' }.take(3).flatMap { api.vodList(it.id).filter { x -> x.kind == 'M' || x.kind == 'S' } }
+                    items = items.filter { seen.add(it.kind + it.id) || true }.distinctBy { it.id }.take(40)
+                    if (items.isNotEmpty()) {
+                        val withImg = items.count { it.poster != null }
+                        Log.i(TAG, "  fila ${i + 1} «${h.title}»: ${items.size} elementos, con cartel $withImg")
+                        ui.post { if (!gone) addRow(h.title, items) }
+                    }
+                } catch (e: Exception) { Log.w(TAG, "  fila «${h.title}»: ${e.message}") }
+            }
+            ui.post { if (rowsCol.childCount == 0) status.text = "No hay contenidos disponibles." }
+        }
+    }
+
+    private fun addRow(title: String, items: List<VodItem>) {
+        val c = this
+        status.visibility = View.GONE
+        val row = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false }
+        row.addView(Ui.text(c, title, 16f, Ui.TEXT, true), LinearLayout.LayoutParams(-2, -2).apply { leftMargin = c.dp(48); bottomMargin = c.dp(8) })
+        val strip = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false; clipToPadding = false; setPadding(c.dp(48), c.dp(8), c.dp(48), c.dp(10)) }
+        val hs = HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; isFocusable = false; clipChildren = false; clipToPadding = false; overScrollMode = View.OVER_SCROLL_NEVER; addView(strip) }
+        for (it in items) strip.addView(card(it, row), LinearLayout.LayoutParams(c.dp(104), c.dp(156)).apply { rightMargin = c.dp(14) })
+        row.addView(hs, LinearLayout.LayoutParams(-1, -2))
+        rowsCol.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = c.dp(14) })
+        if (firstCard == null) { firstCard = strip.getChildAt(0); firstCard?.requestFocus(); setHero(items[0]) }
+        Ui.fadeIn(row, 10f, 180)
+    }
+
+    /** Cartel 2:3 enfocable: escala 1,1 y borde blanco al enfocar (como las tarjetas de canal). */
+    private fun card(item: VodItem, row: View): View {
+        val c = this
+        val f = FrameLayout(c).apply {
+            isFocusable = true; isFocusableInTouchMode = true
+            background = Ui.rounded(0xFF1A1C24.toInt(), c.dpf(8f))
+            clipToOutline = true
+        }
+        val title = Ui.text(c, item.title, 11f, Ui.TEXT_DIM, true).apply { gravity = Gravity.CENTER; maxLines = 3; setPadding(c.dp(6), 0, c.dp(6), 0) }
+        f.addView(title, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+        val img = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+        f.addView(img, FrameLayout.LayoutParams(-1, -1))
+        val ring = View(c).apply { background = Ui.rounded(0, c.dpf(8f), Color.WHITE, c.dp(2)); visibility = View.INVISIBLE }
+        f.addView(ring, FrameLayout.LayoutParams(-1, -1))
+        val url = item.poster ?: item.land
+        if (url != null) ImageCache.get(c, url, c.dp(140)) { b -> if (b != null) { img.setImageBitmap(b); title.visibility = View.INVISIBLE } }
+        f.setOnFocusChangeListener { v, has ->
+            v.animate().cancel()
+            v.animate().scaleX(if (has) 1.1f else 1f).scaleY(if (has) 1.1f else 1f).translationZ(if (has) c.dpf(8f) else 0f).setDuration(140).setInterpolator(Ui.DECEL).start()
+            ring.visibility = if (has) View.VISIBLE else View.INVISIBLE
+            if (has) {
+                lastFocused = v
+                ui.removeCallbacks(heroPending); heroNext = item; ui.postDelayed(heroPending, 220)
+                // fila enfocada arriba de la zona de filas (como Netflix)
+                rowsScroll.smoothScrollTo(0, row.top)
+            }
+        }
+        f.setOnClickListener { openDetail(item) }
+        return f
+    }
+
+    private var heroNext: VodItem? = null
+    private val heroPending = Runnable { heroNext?.let { setHero(it) } }
+
+    private fun meta(it: VodItem): String = listOfNotNull(
+        it.year.takeIf { y -> y > 1900 }?.toString(),
+        it.durMin.takeIf { d -> d > 0 }?.let { d -> if (d >= 60) "${d / 60} h ${d % 60} min" else "$d min" },
+        if (it.kind == 'S') "Serie" else null,
+        it.genre.ifBlank { null },
+        it.rating.ifBlank { null }?.let { r -> if (r.all { ch -> ch.isDigit() }) "+$r" else r },
+        provider(it.provider),
+    ).joinToString("  ·  ")
+
+    private fun provider(p: String) = when {
+        p.contains("SKY", true) -> "SkyShowtime"
+        p.contains("TEUVE", true) || p.contains("CHELLO", true) -> "TV Play"
+        p.isBlank() -> null
+        else -> p.lowercase().replaceFirstChar { it.uppercase() }
+    }
+
+    private fun setHero(item: VodItem) {
+        if (heroItem?.id == item.id) return
+        heroItem = item
+        heroTitle.text = item.title; heroMeta.text = meta(item); heroDesc.text = item.desc
+        val url = item.land ?: item.poster
+        heroImg.animate().cancel(); heroImg.alpha = 0f
+        ImageCache.get(this, url, dp(600)) { b -> if (heroItem?.id == item.id && b != null) { heroImg.setImageBitmap(b); heroImg.animate().alpha(1f).setDuration(220).start() } }
+    }
+
+    // ---------------- ficha ----------------
+    private fun openDetail(item: VodItem) {
+        val c = this
+        closeDetail()
+        Log.i(TAG, "ficha ${item.kind} ${item.id} «${item.title}»")
+        val d = FrameLayout(c).apply { setBackgroundColor(0xFF05060A.toInt()); isClickable = true }
+        val img = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0f }
+        d.addView(img, FrameLayout.LayoutParams(c.dp(640), -1, Gravity.END))
+        d.addView(View(c).apply { background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFF05060A.toInt(), 0xF005060A.toInt(), 0x0005060A)) },
+            FrameLayout.LayoutParams(c.dp(460), -1, Gravity.END).apply { rightMargin = c.dp(180) })
+        d.addView(View(c).apply { background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x0005060A, 0xFF05060A.toInt())) },
+            FrameLayout.LayoutParams(-1, c.dp(200), Gravity.BOTTOM))
+        ImageCache.get(c, item.land ?: item.poster, c.dp(640)) { b -> if (b != null) { img.setImageBitmap(b); img.animate().alpha(1f).setDuration(220).start() } }
+        val col = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false }
+        col.addView(Ui.text(c, "OrangeZap  ·  ${sectionName(section)}", 13f, Ui.TEXT_DIM, true))
+        col.addView(Ui.text(c, item.title, 34f, Ui.TEXT, true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(c.dp(520), -2).apply { topMargin = c.dp(18) })
+        col.addView(Ui.text(c, meta(item), 13f, Ui.TEXT_DIM), LinearLayout.LayoutParams(-2, -2).apply { topMargin = c.dp(8) })
+        col.addView(Ui.text(c, item.desc, 14f, 0xFFD5D8E2.toInt()).apply { maxLines = 6; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.15f) }, LinearLayout.LayoutParams(c.dp(500), -2).apply { topMargin = c.dp(14) })
+        val msg = Ui.text(c, "", 13f, Ui.ACCENT, true)
+        val buttons = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false; clipToPadding = false; setPadding(c.dp(6), c.dp(6), c.dp(6), c.dp(6)) }
+        col.addView(buttons, LinearLayout.LayoutParams(-2, -2).apply { topMargin = c.dp(20); leftMargin = -c.dp(6) })
+        col.addView(msg, LinearLayout.LayoutParams(-2, -2).apply { topMargin = c.dp(6) })
+        d.addView(col, FrameLayout.LayoutParams(-2, -2).apply { leftMargin = c.dp(48); topMargin = c.dp(40) })
+        root.addView(d, FrameLayout.LayoutParams(-1, -1))
+        detail = d
+        Ui.fadeIn(col, 10f, 180)
+        if (item.kind == 'M') {
+            val play = Ui.Pill(c, "Reproducir", R.drawable.ic_play, large = true)
+            play.onPress { startActivity(Intent(c, VodPlayerActivity::class.java).putExtra("id", item.id).putExtra("title", item.title)) }
+            buttons.addView(play)
+            play.requestFocus()
+        } else {
+            // Serie: temporadas (pastillas) + episodios (tarjetas 16:9)
+            val seasons = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false; clipToPadding = false }
+            buttons.addView(seasons)
+            val eps = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false; clipToPadding = false; setPadding(c.dp(48), c.dp(10), c.dp(48), c.dp(10)) }
+            val epsScroll = HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; isFocusable = false; clipChildren = false; clipToPadding = false; addView(eps) }
+            d.addView(epsScroll, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = c.dp(28) })
+            msg.text = "Cargando temporadas…"
+            io.execute {
+                val ss = try { api.vodSeasons(item.id) } catch (e: Exception) { Log.w(TAG, "temporadas ${item.id}: ${e.message}"); ui.post { msg.text = "No se pudieron cargar las temporadas: ${e.message}" }; return@execute }
+                Log.i(TAG, "serie ${item.id}: ${ss.size} temporadas")
+                ui.post {
+                    if (detail !== d) return@post
+                    msg.text = if (ss.isEmpty()) "Esta serie no tiene temporadas disponibles." else ""
+                    ss.forEachIndexed { i, (sid, name, num) ->
+                        val p = Ui.Pill(c, name.ifBlank { "Temporada $num" }, 0, large = true)
+                        p.onPress { loadEpisodes(sid, eps, msg, d) }
+                        seasons.addView(p, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = c.dp(6) })
+                        if (i == 0) { p.requestFocus(); loadEpisodes(sid, eps, msg, d) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun loadEpisodes(seasonId: String, eps: LinearLayout, msg: TextView, d: View) {
+        val c = this
+        eps.removeAllViews(); msg.text = "Cargando episodios…"
+        io.execute {
+            val list = try { api.vodEpisodes(seasonId) } catch (e: Exception) { ui.post { msg.text = "No se pudieron cargar los episodios: ${e.message}" }; return@execute }
+            Log.i(TAG, "temporada $seasonId: ${list.size} episodios")
+            ui.post {
+                if (detail !== d) return@post
+                msg.text = if (list.isEmpty()) "No hay episodios disponibles." else ""
+                for (e in list) {
+                    val f = FrameLayout(c).apply { isFocusable = true; background = Ui.rounded(0xFF1A1C24.toInt(), c.dpf(8f)); clipToOutline = true }
+                    val img = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+                    f.addView(img, FrameLayout.LayoutParams(-1, -1))
+                    f.addView(View(c).apply { background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x00000000, 0xE0000000.toInt())) }, FrameLayout.LayoutParams(-1, c.dp(50), Gravity.BOTTOM))
+                    f.addView(Ui.text(c, "${e.episode}. ${e.title}", 11f, Ui.TEXT, true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(c.dp(8), 0, c.dp(8), c.dp(6)) })
+                    val ring = View(c).apply { background = Ui.rounded(0, c.dpf(8f), Color.WHITE, c.dp(2)); visibility = View.INVISIBLE }
+                    f.addView(ring, FrameLayout.LayoutParams(-1, -1))
+                    ImageCache.get(c, e.land ?: e.poster, c.dp(200)) { b -> if (b != null) img.setImageBitmap(b) }
+                    f.setOnFocusChangeListener { v, has -> v.animate().scaleX(if (has) 1.08f else 1f).scaleY(if (has) 1.08f else 1f).setDuration(140).start(); ring.visibility = if (has) View.VISIBLE else View.INVISIBLE }
+                    f.setOnClickListener { startActivity(Intent(c, VodPlayerActivity::class.java).putExtra("id", e.id).putExtra("title", "${e.title}")) }
+                    eps.addView(f, LinearLayout.LayoutParams(c.dp(176), c.dp(99)).apply { rightMargin = c.dp(14) })
+                }
+            }
+        }
+    }
+
+    private fun closeDetail(): Boolean {
+        val d = detail ?: return false
+        root.removeView(d); detail = null
+        (lastFocused ?: firstCard)?.requestFocus()
+        return true
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val k = event.keyCode
+        if (k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_ESCAPE) {
+            if (event.action == KeyEvent.ACTION_UP) {
+                if (!closeDetail()) { Log.i(TAG, "Atrás en filas: vuelta a la pantalla de inicio"); ZapState.wantHome = true; finish() }
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+}

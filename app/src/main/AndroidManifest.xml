@@ -47,6 +47,16 @@
             android:theme="@android:style/Theme.NoDisplay" />
 
         <activity
+            android:name=".VodActivity"
+            android:exported="false"
+            android:theme="@style/ZapTheme" />
+
+        <activity
+            android:name=".VodPlayerActivity"
+            android:exported="false"
+            android:theme="@style/PlayerTheme" />
+
+        <activity
             android:name=".SettingsActivity"
             android:exported="true"
             android:theme="@style/ZapTheme" />

@@ -14,6 +14,15 @@ class OrangeException(msg: String) : Exception(msg)
 /** Datos de reproducción de un canal OTT (GetLivePlayingInfo). */
 data class OttPlayback(val url: String, val token: String?, val sourceType: String)
 
+/** 0.8.18: elemento del catálogo bajo demanda. kind: 'M' película/vídeo, 'S' serie, 'H' subcategoría, 'E' episodio. */
+data class VodItem(
+    val kind: Char, val id: String, val title: String, val desc: String = "", val year: Int = 0, val durMin: Int = 0,
+    val poster: String? = null, val land: String? = null, val provider: String = "", val genre: String = "",
+    val rating: String = "", val season: Int = 0, val episode: Int = 0,
+)
+
+data class VodPlayback(val url: String, val token: String?, val licenseUrl: String?, val mime: String?)
+
 /** Canal según la API de Orange (GetChannelList), por externalChannelId (= channel_v2.id de ZapTV). */
 data class OttChannelInfo(
     val id: String, val number: Int?, val name: String, val sourceType: String,
@@ -353,5 +362,118 @@ class OrangeApi(context: Context) {
                 }
             } catch (e: Exception) { Log.w(T, "categoría $id: ${e.javaClass.simpleName}: ${e.message}") }
         }
+    }
+
+    // ---------------- 0.8.18: catálogo bajo demanda (solo lectura + GetVideoPlayingInfo) ----------------
+    private val vodDir get() = File(c.cacheDir, "vod").apply { mkdirs() }
+
+    /** GET con caché en disco (cacheDir/vod, 6 h): el catálogo cambia poco y así no se pide en cada apertura. */
+    private fun cachedJson(key: String, url: String, what: String, maxAgeMs: Long = 6 * 3_600_000L): JSONObject {
+        val f = File(vodDir, key.replace(Regex("[^A-Za-z0-9_.-]"), "_") + ".json")
+        if (f.exists() && System.currentTimeMillis() - f.lastModified() < maxAgeMs) try { return JSONObject(f.readText()) } catch (_: Exception) {}
+        val o = getJson(url, what)
+        try { f.writeText(o.toString()) } catch (_: Exception) {}
+        return o
+    }
+
+    /** Imágenes de Orange (como get_art del addon): VERTICAL = cartel 2:3; cover_16_9 / cover_4_3 = apaisada. */
+    private fun art(att: JSONArray?): Pair<String?, String?> {
+        if (att == null) return null to null
+        var poster: String? = null; var land: String? = null; var thumb: String? = null
+        for (i in 0 until att.length()) {
+            val a = att.optJSONObject(i) ?: continue
+            val v = a.optString("value").ifBlank { null } ?: continue
+            val u = if (v.startsWith("https")) v else API_RTV + "images" + (if (v.startsWith("/")) v else "/$v")
+            when (a.optString("name")) {
+                "VERTICAL" -> poster = poster ?: u
+                "cover_16_9", "HORIZONTAL", "COVER_16_9" -> land = land ?: u
+                "cover_4_3", "COVER5_1", "APP_SLSHOW_3" -> thumb = thumb ?: u
+            }
+        }
+        return (poster ?: thumb ?: land) to (land ?: thumb ?: poster)
+    }
+
+    private fun genres(a: JSONArray?): String = if (a == null) "" else (0 until minOf(a.length(), 2)).mapNotNull { a.optJSONObject(it)?.optString("name")?.takeIf { s -> s.isNotBlank() } }.joinToString(", ")
+
+    /** GetUnifiedList de una categoría: subcategorías ('H'), películas ('M') y series ('S'). "Members" se despliega. */
+    fun vodList(catId: String, depth: Int = 0): List<VodItem> {
+        val arr = cachedJson("cat_$catId", API_RTV + "GetUnifiedList?client=json&external_category_id=${enc(catId)}&statuses=published&definitions=SD;HD", "Catálogo $catId").optJSONArray("response") ?: JSONArray()
+        val out = ArrayList<VodItem>()
+        for (i in 0 until arr.length()) {
+            val d = arr.optJSONObject(i) ?: continue
+            when (d.optString("template")) {
+                "Heading" -> out += VodItem('H', d.optString("externalId"), d.optString("name"), poster = art(d.optJSONArray("attachments")).first)
+                "Members" -> if (depth < 2) out += vodList(d.optString("externalId"), depth + 1)
+                "SeriesFolder" -> {
+                    val s = d.optJSONObject("tvShowSeries") ?: continue
+                    val (p, l) = art(s.optJSONArray("attachments"))
+                    out += VodItem('S', s.optString("externalId"), s.optString("name"), s.optString("description"), s.optInt("year"),
+                        poster = p, land = l, provider = d.optString("contentProvider"), genre = genres(s.optJSONArray("genreEntityList")), rating = d.optString("prName").removePrefix("ML_"))
+                }
+                "SVOD_SERVICE" -> {
+                    val (p, l) = art(d.optJSONArray("attachments"))
+                    out += VodItem('M', d.optString("externalId"), d.optString("name"), d.optString("description"), d.optInt("year"), (d.optLong("duration") / 60_000L).toInt(),
+                        poster = p, land = l, provider = d.optString("contentProvider"), genre = genres(d.optJSONArray("genreEntityList")), rating = d.optString("prName").removePrefix("ML_"))
+                }
+            }
+        }
+        return out
+    }
+
+    /** Temporadas de una serie: (externalId, nombre, número). */
+    fun vodSeasons(seriesId: String): List<Triple<String, String, Int>> {
+        val arr = cachedJson("seasons_$seriesId", API_RTV + "GetVideoTvShowSeasonList?client=json&series_external_id=${enc(seriesId)}", "Temporadas").optJSONArray("response") ?: JSONArray()
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.map { Triple(it.optString("externalId"), it.optString("name"), it.optInt("seasonNumber")) }.sortedBy { it.third }
+    }
+
+    fun vodEpisodes(seasonId: String): List<VodItem> {
+        val arr = cachedJson("eps_$seasonId", API_RTV + "GetVideoTvShowEpisodeList?client=json&season_external_id=${enc(seasonId)}", "Episodios").optJSONArray("response") ?: JSONArray()
+        val out = ArrayList<VodItem>()
+        for (i in 0 until arr.length()) {
+            val d = arr.optJSONObject(i) ?: continue
+            val vid = d.optJSONArray("uniqueVideos")?.optJSONObject(0)?.optString("externalId")?.ifBlank { null } ?: continue
+            val ref = d.optJSONObject("tvShowReference")
+            val (p, l) = art(d.optJSONArray("attachments"))
+            out += VodItem('E', vid, d.optString("name"), d.optString("description"), d.optInt("year"), (d.optLong("duration") / 60_000L).toInt(),
+                poster = p, land = l, season = ref?.optInt("seasonNumber") ?: 0, episode = ref?.optInt("episodeNumber") ?: 0)
+        }
+        return out.sortedBy { it.episode }
+    }
+
+    /** GetVideoPlayingInfo con el dispositivo PROPIO de OrangeZap (modelo SmartTV_Android, su número de serie). */
+    fun vodPlayback(videoId: String): VodPlayback {
+        val serial = OrangeAccount.serial(c)
+        val url = API_RTV + "GetVideoPlayingInfo?client=json&video_external_id=${enc(videoId)}&model_external_id=$DEVICE_TYPE&serial_number=${enc(serial)}"
+        val r = http(url, cookie())
+        val o = try { JSONObject(r.body) } catch (_: Exception) { throw OrangeException("Reproducción VOD: respuesta no válida (HTTP ${r.code})") }
+        val resp = o.optJSONObject("response")
+        if (resp == null || resp.optString("status") == "FAILURE" || resp.optString("url").isBlank()) {
+            val msg = resp?.optString("message")?.ifBlank { null } ?: o.optString("message").ifBlank { null } ?: "HTTP ${r.code}"
+            Log.w("ZapTV-VOD", "GetVideoPlayingInfo $videoId: HTTP ${r.code} ${msg.take(300)}")
+            throw OrangeException(msg)
+        }
+        val u = resp.optString("url")
+        Log.i("ZapTV-VOD", "GetVideoPlayingInfo $videoId: OK ${try { URL(u).host } catch (_: Exception) { "?" }} token=${resp.optString("token").isNotBlank()} licencia=${resp.optString("license_url").let { try { URL(it).host } catch (_: Exception) { "-" } }}")
+        return VodPlayback(u, resp.optString("token").ifBlank { null }, resp.optString("license_url").ifBlank { null },
+            when { ".mpd" in u -> "application/dash+xml"; ".m3u8" in u -> "application/x-mpegURL"; else -> null })
+    }
+
+    /** Licencia Widevine para VOD: la URL que da Orange (si es de *.orangetv.orange.es) o la de siempre, con ?token=. */
+    fun vodLicense(token: String, licenseUrl: String?, challenge: ByteArray): ByteArray {
+        val base = licenseUrl?.takeIf { try { allowedApiHost(URL(it)) } catch (_: Exception) { false } }
+        if (base == null) return license(token, challenge)
+        val u = URL(base + (if ('?' in base) "&" else "?") + "token=" + enc(token))
+        val conn = (u.openConnection() as HttpURLConnection).apply {
+            connectTimeout = 8000; readTimeout = 12000; requestMethod = "POST"; doOutput = true
+            HEADERS.forEach { (k, v) -> setRequestProperty(k, v) }
+            setRequestProperty("Accept", "*/*"); setRequestProperty("Content-Type", "application/octet-stream")
+            outputStream.use { it.write(challenge) }
+        }
+        try {
+            val code = conn.responseCode
+            val body = (if (code in 200..299) conn.inputStream else conn.errorStream)?.use { it.readBytes() } ?: ByteArray(0)
+            if (code !in 200..299) throw OrangeException("Licencia VOD HTTP $code: " + String(body).take(200))
+            return body
+        } finally { conn.disconnect() }
     }
 }

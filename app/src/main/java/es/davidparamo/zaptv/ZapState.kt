@@ -4,6 +4,8 @@ import android.os.SystemClock
 
 /** Estado efímero compartido por el servicio de accesibilidad y las pantallas (mismo proceso). */
 object ZapState {
+    /** 0.8.18: al volver de VOD/Ajustes con Atrás, PlayerActivity abre la pantalla de inicio (barra de 5-122). */
+    @Volatile var wantHome = false
     /** No relanzar ZapTV al volver a la home de Orange hasta este instante (elapsedRealtime). */
     @Volatile var suppressUntil = 0L
     @Volatile var lastLaunch = 0L

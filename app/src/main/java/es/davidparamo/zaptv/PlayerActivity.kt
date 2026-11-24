@@ -283,7 +283,22 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         }
     }
 
+    /**
+     * 0.8.18: canal de arranque. Antes, si la primera intención que llegaba era de prueba (vodProbe, pip…), se salía
+     * antes de elegir canal y quedaba el índice 0 (1010 La 1 UHD, 4K con CAS denegado): tras instalar arrancaba ahí.
+     * Ahora: el pedido, si no el último visto, y si no el primer favorito que no sea UHD.
+     */
+    private fun selectInitial(i: Intent) {
+        val want = i.getStringExtra("channelId") ?: Prefs.current(this)
+        var k = channels.indexOfFirst { it.id == want }
+        if (k < 0) k = channels.indexOfFirst { it.favorite && !it.name.contains("UHD", true) }
+        if (k < 0) k = channels.indexOfFirst { !it.name.contains("UHD", true) }.coerceAtLeast(0)
+        idx = k
+        Log.i(KEY, "canal de arranque: ${channels.getOrNull(k)?.let { "${it.id} ${it.name}" }} (pedido=${i.getStringExtra("channelId")}, último=${Prefs.current(this)})")
+    }
+
     private fun handleIntent(i: Intent, first: Boolean) {
+        if (first) selectInitial(i)
         if (i.hasExtra("probe")) { probe = i.getBooleanExtra("probe", false); ui.removeCallbacks(probeTick); if (probe) ui.post(probeTick) }
         i.getStringExtra("pip")?.let { id ->
             // PiP de prueba: si el canal pedido ya está en grande, se abre al momento; si no, al primer fotograma
@@ -307,9 +322,10 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         }
         if (i.getBooleanExtra("u7dExit", false)) { exitCatchup(); return }
         if (i.hasExtra("pip") && !i.hasExtra("channelId")) return
+        if (first) return
         val want = i.getStringExtra("channelId") ?: Prefs.current(this)
         var k = channels.indexOfFirst { it.id == want }
-        if (k < 0) k = channels.indexOfFirst { it.favorite }.coerceAtLeast(0)
+        if (k < 0) k = channels.indexOfFirst { it.favorite && !it.name.contains("UHD", true) }.coerceAtLeast(0)
         val same = k == idx && (videoOk || ottMode)
         idx = k
         if (!first && ZapState.zapFront) {
@@ -339,7 +355,8 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             return
         }
         tuneCurrent()
-        if (intent.getBooleanExtra("home", false) && panel == null) openHome()
+        val back = ZapState.wantHome; ZapState.wantHome = false
+        if ((back || intent.getBooleanExtra("home", false)) && panel == null) { if (back) Log.i(KEY, "vuelta de VOD/Ajustes: pantalla de inicio"); openHome() }
         else homeBar?.let { b -> if (panel === b) { val n = b.signature(); if (n != homeSig) { homeSig = n; b.rebuild() } } }
     }
 
@@ -354,6 +371,15 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         seekOsd.out()
         ZapState.frontStop()
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        // 0.8.18: liberar SIEMPRE los decodificadores (TvView y ExoPlayer, también el PiP) al destruir la actividad
+        try { stopPip(animated = false) } catch (_: Exception) {}
+        try { tv.reset() } catch (_: Exception) {}
+        try { ottP?.stop() } catch (_: Exception) {}
+        Log.i(KEY, "onDestroy: decodificadores liberados")
+        super.onDestroy()
     }
 
     /** Atrás nunca cierra la actividad (red de seguridad si un panel no consumiera la tecla). */
@@ -593,7 +619,8 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             Log.w(KEY, "startover no disponible para ${ch.name}: $msg; vuelvo al directo")
             val sweep = startOverTrick; val wasSweep = startOverLoading && trickWallValid
             pendingRestart = null; startOverTrick = 0; startOverLoading = false; trickWallValid = false
-            noStartOver += ch.id
+            // 0.8.18: solo si Orange dice que no hay catch-up; un fallo de decodificador no marca el canal
+            if (!msg.contains("DECODER", true) && !msg.contains("Decoder")) noStartOver += ch.id
             if (wasSweep && sweep < 0) {
                 // 0.8.15: canal sin startover (p. ej. La Séptima): se sigue retrocediendo en la ventana del directo OTT
                 Log.i(KEY, "sin startover en ${ch.name}: barrido x$sweep en la ventana del directo")
@@ -720,8 +747,29 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             u7d != null -> exitCatchup() // en Últimos 7 días, Atrás vuelve al directo (aunque se vea el banner o el aviso)
             seekOsd.showing && !paused -> seekOsd.out()
             banner.visibility == View.VISIBLE -> banner.hideSoft()
-            else -> hint.show("Para salir de ZapTV, pulsa Inicio")
+            // 0.8.18: Atrás sin capas abre la pantalla de inicio (5-122); repetir Atrás siempre acaba ahí
+            else -> { Log.i(KEY, "Atrás en directo: pantalla de inicio"); openHome() }
         }
+    }
+
+    /** 0.8.18: Atrás en la pantalla de inicio: primer toque avisa, segundo (en 2,5 s) sale a Orange TV. */
+    private var homeBackAt = 0L
+    private fun homeBack() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - homeBackAt < 2500) {
+            Log.i(KEY, "Atrás x2 en inicio: salir a Orange TV")
+            homeBackAt = 0
+            if (Zapper.openOrange(this)) finish()
+        } else {
+            homeBackAt = now
+            Log.i(KEY, "Atrás en inicio: aviso de salida")
+            hint.show("Pulsa Atrás otra vez para salir a Orange TV")
+        }
+    }
+
+    private fun openVod(section: Char) {
+        Log.i(KEY, "pestaña VOD ${VodActivity.sectionName(section)}")
+        startActivity(Intent(this, VodActivity::class.java).putExtra(VodActivity.EXTRA_SECTION, section.toString()))
     }
 
     private var digits = ""
@@ -1161,11 +1209,13 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             },
             onClose = { closePanel() },
             onOrange = { if (Zapper.openOrange(this)) finish() },
-            onSettings = { closePanel(); startActivity(Intent(this, SettingsActivity::class.java)) },
+            onSettings = { ZapState.wantHome = true; startActivity(Intent(this, SettingsActivity::class.java)) },
             onGuide = { closePanel(); openGrid() },
             autoHideMs = 0,
             actions = bannerActions,
             onFavoritesChanged = { onFavChanged() },
+            onVod = { openVod(it) },
+            onBack = { homeBack() },
         ).also { homeBar = it; homeSig = it.signature() }
         val n = b.signature(); if (n != homeSig) { homeSig = n; b.rebuild() }
         b.liveId = channels.getOrNull(idx)?.id

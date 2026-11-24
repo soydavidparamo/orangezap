@@ -31,6 +31,10 @@ class ZapBarView(
     private val actions: BannerActions? = null,
     /** Aviso hacia fuera (PlayerActivity) cuando cambia un favorito desde la ficha. */
     private val onFavoritesChanged: () -> Unit = {},
+    /** 0.8.18: pestañas Cine/Series/Deportes = contenidos bajo demanda (VodActivity). */
+    private val onVod: ((Char) -> Unit)? = null,
+    /** 0.8.18: Atrás en la pantalla de inicio (si es null, Atrás cierra la barra como antes). */
+    private val onBack: (() -> Unit)? = null,
 ) : FrameLayout(context), TopBound {
 
     private companion object { const val SAFE_DP = 48 }
@@ -73,27 +77,13 @@ class ZapBarView(
     /** Pestaña: de canales ([list]) o de acción ([action]: Guía, Ajustes, Abrir Orange TV). */
     private class Tab(val key: Char, val label: String, val icon: Int, val list: (() -> List<Channel>)?, val action: (() -> Unit)?)
 
-    /**
-     * Categorías por número de canal (plan de numeración de Orange TV: 13–34 series y entretenimiento, 35–55 cine,
-     * 100–157 y 400+ deportes/fútbol). Así no hace falta ningún dato nuevo en channels.json.
-     */
-    private fun category(ch: Channel): Char? {
-        val n = ch.lcn ?: return null
-        return when (n) {
-            in 13..34 -> 'S'
-            in 35..55 -> 'C'
-            in 100..157, in 400..449, 990 -> 'D'
-            else -> null
-        }
-    }
-
     private fun build() {
         val c = context
         content.removeAllViews()
         rows.clear(); rowCache.clear(); tabPills.clear()
         firstFocus = null
         pillRow = null
-        val hint = statusLine ?: if (Zapper.orangeInstalled(c)) "Izq./der. elegir · OK cambiar · Atrás cerrar"
+        val hint = statusLine ?: if (Zapper.orangeInstalled(c)) (if (onBack != null) "Izq./der. elegir · OK abrir · Atrás dos veces salir" else "Izq./der. elegir · OK cambiar · Atrás cerrar")
         else "No se encuentra com.orange.es.stb en este aparato"
         // Cabecera: marca OrangeZap (Figma 42-445) + nombre + ayuda
         content.addView(LinearLayout(c).apply {
@@ -111,10 +101,14 @@ class ZapBarView(
         val list = ArrayList<Tab>()
         list += Tab('R', "Recientes", R.drawable.ic_history, { ChannelStore.recents(c) }, null)
         list += Tab('F', "Favoritos", R.drawable.ic_star_outline, { ChannelStore.favorites(c) }, null)
-        list += Tab('C', "Cine", R.drawable.ic_play, { all.filter { category(it) == 'C' } }, null)
-        list += Tab('S', "Series", R.drawable.ic_list, { all.filter { category(it) == 'S' } }, null)
-        list += Tab('D', "Deportes", R.drawable.ic_live, { all.filter { category(it) == 'D' } }, null)
-        onGuide?.let { g -> list += Tab('G', "Guía", R.drawable.ic_guide, null) { g() } }
+        // 0.8.18: Cine/Series/Deportes abren el catálogo bajo demanda (ya no filtran canales por número)
+        onVod?.let { v ->
+            list += Tab('C', "Cine", R.drawable.ic_play, null) { v('C') }
+            list += Tab('S', "Series", R.drawable.ic_list, null) { v('S') }
+            list += Tab('D', "Deportes", R.drawable.ic_live, null) { v('D') }
+        }
+        // Guía fuera de las pestañas (no está en el Figma 5-122) salvo donde no hay catálogo bajo demanda
+        if (onVod == null) onGuide?.let { g -> list += Tab('G', "Guía", R.drawable.ic_guide, null) { g() } }
         onSettings?.let { s -> list += Tab('A', "Ajustes", R.drawable.ic_settings, null) { s() } }
         onOrange?.let { o -> list += Tab('O', "Abrir Orange TV", R.drawable.ic_tv, null) { o() } }
         tabs = list
@@ -302,7 +296,7 @@ class ZapBarView(
             return true
         }
         if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
-            if (event.action == KeyEvent.ACTION_UP && rows.none { it.second.backFromButtons() }) onClose()
+            if (event.action == KeyEvent.ACTION_UP && rows.none { it.second.backFromButtons() }) (onBack ?: onClose)()
             return true
         }
         return super.dispatchKeyEvent(event)

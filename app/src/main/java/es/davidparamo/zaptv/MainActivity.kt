@@ -43,6 +43,7 @@ class MainActivity : Activity() {
             onSettings = { startActivity(Intent(this, SettingsActivity::class.java)) },
             autoHideMs = 0,
             topPadDp = 24,
+            onVod = { sec -> startActivity(Intent(this, VodActivity::class.java).putExtra(VodActivity.EXTRA_SECTION, sec.toString())) },
         )
         root.addView(b, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         bar = b
