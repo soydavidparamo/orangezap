@@ -381,7 +381,9 @@ class OttPlayer(context: Context, private val surface: android.view.View, privat
                     // Tras un DECODING_FAILED, el reintento sí va a la de menor bitrate.
                     if (lowest) setForceLowestBitrate(true) else setForceHighestSupportedBitrate(true)
                 }
-                setPreferredAudioLanguage("es").setPreferredTextLanguage("es")
+                setPreferredAudioLanguage("es")
+                // 0.8.22 (David): subtítulos DESACTIVADOS al empezar; solo se activan si se elige una pista (select)
+                setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             })
         }
         tsel = ts

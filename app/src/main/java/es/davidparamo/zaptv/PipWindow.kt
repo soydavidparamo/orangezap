@@ -18,6 +18,11 @@ import android.widget.LinearLayout
  * también encima del vídeo, que es transparente para la ventana).
  * Animaciones: entrada escala 0,88→1 + marco en fundido (180 ms, desaceleración); cambio de esquina deslizando
  * translationX/Y (180 ms, FOSI). Con API 29+ la superficie sigue a la traslación/escala de la vista.
+ * 0.8.22 (fallo del PiP al desplazarlo): con SurfaceView (ventana de vídeo de hardware, PiP con DRM) NO se anima: ni
+ * deslizamiento ni escalas (entrada, salida, modo control). Cada fotograma de una animación movía/escalaba la capa de
+ * vídeo seguro y el compositor la recolocaba a mitad (vídeo que se queda atrás, negro o error del decodificador).
+ * El cambio de esquina es un salto directo. Con TextureView (lo pinta la GPU) se mantiene la animación. Además, el
+ * modo control ya no relanza la escala con cada flecha (solo al entrar o salir del modo).
  */
 class PipWindow(c: Context, val content: View, title: String, val small: Boolean = false) : FrameLayout(c) {
     /** Talla M 320×180 dp (la de siempre) o S 224×126 dp. */
@@ -49,6 +54,8 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
     }
     var corner = 1; private set   // 0 arriba-izq. · 1 arriba-der. · 2 abajo-izq. · 3 abajo-der.
     var controlling = false; private set
+    /** Vídeo en ventana de hardware (SurfaceView): sin animaciones de posición ni de escala. */
+    private val hwVideo = content is android.view.SurfaceView
 
     init {
         clipChildren = false; clipToPadding = false
@@ -149,7 +156,7 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
         Ui.afterLayout(p) {
             val (x, y) = target(p.width, p.height, corner)
             animate().cancel()
-            if (!animate) { translationX = x; translationY = y; return@afterLayout }
+            if (!animate || hwVideo) { translationX = x; translationY = y; return@afterLayout }
             animate().translationX(x).translationY(y).setStartDelay(0).setDuration(180).setInterpolator(Ui.FOSI).start()
         }
     }
@@ -157,29 +164,34 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
     /** Entrada: escala + fundido del marco y la etiqueta. */
     fun enter() {
         pivotX = (wPx / 2 + pad).toFloat(); pivotY = (hPx / 2 + pad).toFloat()
-        scaleX = 0.88f; scaleY = 0.88f
-        animate().scaleX(1f).scaleY(1f).setStartDelay(0).setDuration(180).setInterpolator(Ui.DECEL).start()
+        if (!hwVideo) {
+            scaleX = 0.88f; scaleY = 0.88f
+            animate().scaleX(1f).scaleY(1f).setStartDelay(0).setDuration(180).setInterpolator(Ui.DECEL).start()
+        }
         Ui.stagger(listOf(frame, label), dxDp = 0f, dyDp = 6f, stepMs = 30, ms = 160)
     }
 
     /** Salida: escala hacia abajo rápida (140 ms) y [end]. */
     fun exit(end: () -> Unit) {
         animate().cancel()
+        if (hwVideo) { end(); return }
         animate().scaleX(0.86f).scaleY(0.86f).setStartDelay(0).setDuration(140).setInterpolator(Ui.FOSI).withEndAction(end).start()
     }
 
     /** Modo control (flechas mueven, OK intercambia, Atrás cierra): borde blanco y una pista de teclas. */
     fun setControl(on: Boolean) {
+        if (controlling == on) return
         controlling = on
         frame.background = frameDrawable(on)
         if (on) {
-            hint.text = "Flechas: mover · OK: intercambiar · Info: tamaño · Atrás: cerrar"
+            // 0.8.22: el mando Orange no tiene INFO: la talla se cambia con OK largo (o en Opciones > Tamaño del PiP)
+            hint.text = "Flechas: mover · OK: intercambiar · OK largo: tamaño · Atrás: cerrar"
             hint.visibility = VISIBLE; hint.alpha = 0f; hint.translationY = -context.dpf(6f)
             hint.animate().alpha(1f).translationY(0f).setStartDelay(0).setDuration(160).setInterpolator(Ui.DECEL).start()
-            animate().scaleX(1.04f).scaleY(1.04f).setStartDelay(0).setDuration(180).setInterpolator(Ui.BOUNCE).start()
+            if (!hwVideo) animate().scaleX(1.04f).scaleY(1.04f).setStartDelay(0).setDuration(180).setInterpolator(Ui.BOUNCE).start()
         } else {
             hint.animate().alpha(0f).setStartDelay(0).setDuration(120).withEndAction { hint.visibility = GONE }.start()
-            animate().scaleX(1f).scaleY(1f).setStartDelay(0).setDuration(150).setInterpolator(Ui.FOSI).start()
+            if (!hwVideo) animate().scaleX(1f).scaleY(1f).setStartDelay(0).setDuration(150).setInterpolator(Ui.FOSI).start()
         }
     }
 

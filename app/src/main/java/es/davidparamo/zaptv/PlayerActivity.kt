@@ -504,6 +504,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         tvVideoNow = false; tvStallRetries = 0; armTvStall()
         if (ch.source == null) ui.postDelayed(watchdog, 10_000)
         Prefs.setCurrent(this, ch.id); Prefs.pushRecent(this, ch.id)
+        try { tv.setCaptionEnabled(false) } catch (_: Exception) {} // 0.8.22: subtítulos desactivados por defecto
         try { tv.tune(inp, TvContract.buildChannelUri(ch.id.toLong()), bundle()) }
         catch (e: Exception) { fallbackToOrange("tune: ${e.javaClass.simpleName}") }
         if (audioOnPip) tv.setStreamVolume(0f)
@@ -620,7 +621,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             val sweep = startOverTrick; val wasSweep = startOverLoading && trickWallValid
             pendingRestart = null; startOverTrick = 0; startOverLoading = false; trickWallValid = false
             // 0.8.18: solo si Orange dice que no hay catch-up; un fallo de decodificador no marca el canal
-            if (!msg.contains("DECODER", true) && !msg.contains("Decoder")) noStartOver += ch.id
+            if (!msg.contains("DECODER", true) && !msg.contains("Decoder")) { val k = soKey(ch, programAt(ch, System.currentTimeMillis())); noStartOver += k; Log.i(KEY, "sin desde el principio: $k") }
             if (wasSweep && sweep < 0) {
                 // 0.8.15: canal sin startover (p. ej. La Séptima): se sigue retrocediendo en la ventana del directo OTT
                 Log.i(KEY, "sin startover en ${ch.name}: barrido x$sweep en la ventana del directo")
@@ -699,6 +700,9 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         if (trick != 0 && (isOk(k) || k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_ESCAPE)) { if (!down) endTrick(resume = true); return true }
         if (panel != null) return super.dispatchKeyEvent(event) // los paneles gestionan sus teclas (Atrás cierra)
         val p = pip
+        // 0.8.22: tras un OK largo (talla del PiP) el PiP se recrea fuera del modo control: su OK (repeticiones y
+        // soltar) no debe llegar a nada más
+        if (pipOkLong && isOk(k)) { if (!down) { pipOkLong = false; p?.let { setPipControl(true) } }; return true }
         if (p != null && p.controlling && pipControlKey(event)) return true
         if (banner.interactive) {
             banner.touch()
@@ -833,8 +837,14 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     /** Seguro: si la carga no termina nunca, las teclas vuelven a su función normal. */
     private val startOverGuard = Runnable { if (startOverLoading) { Log.w(KEY, "startover: carga sin terminar en 20 s"); startOverLoading = false; trickWallValid = false; startOverTrick = 0 } }
     private var startOverPause = false
-    /** Canales cuyo startover ha fallado en esta sesión (no se intenta el atajo directo otra vez). */
+    /**
+     * Programas cuyo startover ha fallado en esta sesión (no se intenta el atajo directo otra vez y el botón "Ver desde el
+     * principio" sale desactivado). 0.8.22: la marca es por PROGRAMA (canal + programa en emisión), no por canal: antes,
+     * un fallo dejaba el canal entero sin "desde el principio" hasta reiniciar, aunque el programa siguiente sí lo tuviera,
+     * y el botón seguía activo para el programa que había fallado.
+     */
     private val noStartOver = HashSet<String>()
+    private fun soKey(ch: Channel, p: Program) = "${ch.id}@${p.pid ?: p.startMs}"
 
     private fun nextSpeed(cur: Int, dir: Int) = when {
         cur == 0 -> 2 * dir
@@ -864,7 +874,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
      */
     private fun directStartOver(): Boolean {
         val ch = channels.getOrNull(idx) ?: return false
-        if (ch.id in noStartOver) return false
+        if (soKey(ch, programAt(ch, System.currentTimeMillis())) in noStartOver) return false
         val o = ottP
         val shortWindow = if (ottMode) (o != null && o.startOver == null && o.windowMs() in 1 until 120_000L) else (!ch.ott && !tsUsableForSweep())
         if (!shortWindow) return false
@@ -1402,7 +1412,11 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         override fun canRestart(ch: Channel, p: Program): Boolean {
             if (!p.airing()) return false
             val cur = channels.getOrNull(idx)
-            if (cur?.id == ch.id) return (if (ottMode) ottP?.canSeekToWallClock(p.startMs) == true else tsAvailable && tsStart > 0 && p.startMs >= tsStart) || OrangeAccount.configured(this@PlayerActivity)
+            // el búfer local (timeshift o ventana OTT) llega al inicio: siempre se puede
+            if (cur?.id == ch.id && (if (ottMode) ottP?.canSeekToWallClock(p.startMs) == true else tsAvailable && tsStart > 0 && p.startMs >= tsStart)) return true
+            // 0.8.22: si Orange ya dijo que este programa no tiene "desde el principio", el botón sale desactivado
+            if (soKey(ch, p) in noStartOver) return false
+            if (cur?.id == ch.id) return OrangeAccount.configured(this@PlayerActivity)
             return ch.ott && OrangeAccount.configured(this@PlayerActivity)
         }
         override fun restart(ch: Channel, p: Program) {
@@ -1763,6 +1777,8 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         if (on) ui.postDelayed(pipCtlEnd, 6000)
     }
 
+    private var pipOkLong = false
+
     /** Modo control del PiP: flechas = esquina, OK = intercambiar, Atrás = cerrar; otra tecla sale del modo. */
     private fun pipControlKey(event: KeyEvent): Boolean {
         val w = pip ?: return false
@@ -1776,7 +1792,15 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
                 }
                 return true
             }
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> { if (!down) swapPip(); return true }
+            // 0.8.22: el mando Orange no tiene INFO ni colores: OK largo (≥ 0,6 s, tecla repetida) cambia la talla M <-> S;
+            // OK corto intercambia como siempre
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                if (down) {
+                    if (event.repeatCount == 0) pipOkLong = false
+                    else if (!pipOkLong && event.eventTime - event.downTime >= 600) { pipOkLong = true; Log.i(PIP_TAG, "OK largo: talla"); togglePipSize() }
+                } else if (!pipOkLong) swapPip()
+                return true
+            }
             KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> { if (!down) stopPip(animated = true); return true }
             // INFO / verde: cambia la talla M <-> S
             KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_PROG_GREEN -> { if (!down) togglePipSize(); return true }

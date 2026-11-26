@@ -27,19 +27,13 @@ class Curtain(c: Context) : FrameLayout(c) {
     private val mark = FrameLayout(c)
     private val logo = ImageView(c).apply { scaleType = ImageView.ScaleType.FIT_CENTER; visibility = GONE }
     private val name = Ui.text(c, "", 22f, Ui.TEXT, true).apply { gravity = Gravity.CENTER; visibility = GONE }
-    private val track = FrameLayout(c)
-    private val seg = View(c)
-    private val label = Ui.text(c, "Cargando…", 11f, 0xB3FFFFFF.toInt(), true).apply { gravity = Gravity.CENTER }
-    private val loaderBox = LinearLayout(c)
-    private val trackW = c.dp(140)
-    private val segW = c.dp(44)
+    // 0.8.22: barra indeterminada + "Cargando…" en una vista común (LoadingBar), compartida con el reproductor VOD
+    private val loaderBox = LoadingBar(c)
+    private val track get() = loaderBox.track
+    private val label get() = loaderBox.label
     private var token = 0
     var revealed = false; private set
     private val showLoader = Runnable { loaderIn() }
-    private val sweep = ValueAnimator.ofFloat(0f, 1f).apply {
-        duration = 1100; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator()
-        addUpdateListener { seg.translationX = -segW + it.animatedFraction * (trackW + segW) }
-    }
 
     init {
         background = DitherGradient(intArrayOf(0xFF0E1016.toInt(), 0xFF07080C.toInt(), 0xFF000000.toInt()), floatArrayOf(0f, 0.55f, 1f)) // sin franjas (tramado)
@@ -49,17 +43,7 @@ class Curtain(c: Context) : FrameLayout(c) {
         addView(mark, LayoutParams(c.dp(72), c.dp(72), Gravity.CENTER))
         addView(logo, LayoutParams(c.dp(200), c.dp(96), Gravity.CENTER))
         addView(name, LayoutParams(c.dp(420), LayoutParams.WRAP_CONTENT, Gravity.CENTER))
-        track.background = Ui.rounded(0x26FFFFFF, Ui.PILL)
-        track.clipChildren = true
-        seg.background = Ui.rounded(Color.WHITE, Ui.PILL)
-        track.addView(seg, LayoutParams(segW, LayoutParams.MATCH_PARENT))
-        Ui.clipRound(track, 1f)
-        val loader = loaderBox.apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-            addView(track, LinearLayout.LayoutParams(trackW, c.dp(2)))
-            addView(label, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(12) })
-        }
-        addView(loader, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply { topMargin = c.dp(120) })
+        addView(loaderBox, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply { topMargin = c.dp(120) })
     }
 
     /** Arranque de la app: todo visible desde el primer fotograma (sin fundido: continúa la ventana de arranque). */
@@ -90,7 +74,7 @@ class Curtain(c: Context) : FrameLayout(c) {
             logo.setImageBitmap(b); name.visibility = GONE; crossIn(logo)
         }
         if (!wasVisible || loaderBox.visibility != VISIBLE) {
-            loaderBox.visibility = INVISIBLE; sweep.cancel()
+            loaderBox.visibility = INVISIBLE; loaderBox.stop()
             postDelayed(showLoader, 600)
         }
         track.visibility = VISIBLE
@@ -109,13 +93,13 @@ class Curtain(c: Context) : FrameLayout(c) {
         sweepOn()
     }
 
-    private fun sweepOn() { if (!sweep.isStarted) sweep.start() }
+    private fun sweepOn() = loaderBox.start()
 
     /** Error o aviso (sin derechos, sin señal, sin sesión): la barra se para y queda el mensaje. */
     fun message(msg: String) {
         removeCallbacks(showLoader)
         if (visibility != VISIBLE) { visibility = VISIBLE; alpha = 0f; animate().alpha(1f).setStartDelay(0).setDuration(140).start() }
-        sweep.cancel()
+        loaderBox.stop()
         track.visibility = INVISIBLE
         loaderBox.visibility = VISIBLE; loaderBox.alpha = 1f
         if (label.text.toString() != msg) {
@@ -133,10 +117,42 @@ class Curtain(c: Context) : FrameLayout(c) {
         removeCallbacks(showLoader)
         animate().cancel()
         animate().alpha(0f).setStartDelay(0).setDuration(180).setInterpolator(Ui.FOSI).withEndAction {
-            visibility = GONE; sweep.cancel(); track.visibility = VISIBLE; label.text = "Cargando…"
+            visibility = GONE; loaderBox.stop(); track.visibility = VISIBLE; label.text = "Cargando…"
         }.start()
     }
 
+    override fun onDetachedFromWindow() { loaderBox.stop(); super.onDetachedFromWindow() }
+}
+
+/**
+ * 0.8.22: barra fina indeterminada (pista 140×2 dp blanca al 15 %, tramo de 44 dp que la recorre en 1,1 s) y
+ * "Cargando…" (Inter Bold 11 sp, blanco 70 %) 12 dp debajo. La usan la cortina del directo y el reproductor VOD
+ * (Figma 54-1019). Un único ValueAnimator reutilizado que mueve translationX (sin asignaciones por fotograma).
+ */
+class LoadingBar(c: Context) : LinearLayout(c) {
+    val track = FrameLayout(c)
+    private val seg = View(c)
+    val label = Ui.text(c, "Cargando…", 11f, 0xB3FFFFFF.toInt(), true).apply { gravity = Gravity.CENTER }
+    private val trackW = c.dp(140)
+    private val segW = c.dp(44)
+    private val sweep = ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = 1100; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator()
+        addUpdateListener { seg.translationX = -segW + it.animatedFraction * (trackW + segW) }
+    }
+
+    init {
+        orientation = VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+        track.background = Ui.rounded(0x26FFFFFF, Ui.PILL)
+        track.clipChildren = true
+        seg.background = Ui.rounded(Color.WHITE, Ui.PILL)
+        track.addView(seg, FrameLayout.LayoutParams(segW, FrameLayout.LayoutParams.MATCH_PARENT))
+        Ui.clipRound(track, 1f)
+        addView(track, LayoutParams(trackW, c.dp(2)))
+        addView(label, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(12) })
+    }
+
+    fun start() { if (!sweep.isStarted) sweep.start() }
+    fun stop() { sweep.cancel() }
     override fun onDetachedFromWindow() { sweep.cancel(); super.onDetachedFromWindow() }
 }
 

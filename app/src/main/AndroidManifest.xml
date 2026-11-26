@@ -54,7 +54,7 @@
         <activity
             android:name=".VodPlayerActivity"
             android:exported="false"
-            android:theme="@style/PlayerTheme" />
+            android:theme="@style/ZapTheme" />
 
         <activity
             android:name=".SettingsActivity"

@@ -52,6 +52,8 @@ object Ui {
     }
 
     fun hm(t: Long): String = hhmm.format(Date(t))
+    /** 0.8.22: duración/posición de vídeo: "09:42" (mm:ss con dos cifras) o "1:02:03" a partir de una hora. */
+    fun clock(ms: Long): String { val s = (ms / 1000).coerceAtLeast(0); return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%02d:%02d".format(s / 60, s % 60) }
 
     fun rounded(color: Int, radiusPx: Float, strokeColor: Int = 0, strokePx: Int = 0) =
         GradientDrawable().apply {

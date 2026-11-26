@@ -26,6 +26,11 @@ import java.util.concurrent.Executors
  * destacado arriba (imagen apaisada, título, datos y sinopsis del elemento enfocado), filas horizontales de carteles por
  * categoría, foco con escala, y ficha de detalle (sinopsis, Reproducir; en series, temporadas y episodios).
  * Atrás: ficha -> filas -> pantalla de inicio (PlayerActivity abre la barra de inicio al volver).
+ * 0.8.22: estilo de la guía U7D (U7dGuideView) manteniendo las filas tipo Netflix: fondo #080A10, cabecera con la
+ * marca, "OrangeZap" (13 sp Bold tenue) y la sección (24 sp Bold), título del destacado 22 sp Bold, datos 13 sp tenue,
+ * sinopsis 14 sp TEXT_SOFT; tarjetas con relleno blanco 8 % y radio 12 dp, foco con borde blanco de 3 dp, escala y
+ * sombra (curva FOSI 160/120 ms, como las filas del U7D). Ficha: imagen 16:9 de 400×225 dp con radio 12 arriba a la
+ * derecha (como el detalle del U7D) en vez de la imagen a sangre con velos.
  */
 class VodActivity : Activity() {
     companion object {
@@ -58,9 +63,10 @@ class VodActivity : Activity() {
         super.onCreate(savedInstanceState)
         api = OrangeApi(applicationContext)
         section = intent.getStringExtra(EXTRA_SECTION)?.firstOrNull() ?: 'C'
-        root = FrameLayout(this).apply { setBackgroundColor(0xFF05060A.toInt()) }
+        root = FrameLayout(this).apply { setBackgroundColor(0xFF080A10.toInt()) }
         setContentView(root)
         buildBrowse()
+        buildCurso()
         load()
     }
 
@@ -80,24 +86,18 @@ class VodActivity : Activity() {
         // Destacado: imagen apaisada a la derecha (60 % del ancho) con velo hacia la izquierda y hacia abajo
         heroImg = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0f }
         browse.addView(heroImg, FrameLayout.LayoutParams(c.dp(600), c.dp(338), Gravity.TOP or Gravity.END))
-        browse.addView(View(c).apply { background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFF05060A.toInt(), 0xE605060A.toInt(), 0x0005060A)) },
+        browse.addView(View(c).apply { background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFF080A10.toInt(), 0xE6080A10.toInt(), 0x00080A10)) },
             FrameLayout.LayoutParams(c.dp(420), c.dp(338), Gravity.TOP or Gravity.END).apply { rightMargin = c.dp(180) })
-        browse.addView(View(c).apply { background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x0005060A, 0xFF05060A.toInt())) },
+        browse.addView(View(c).apply { background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x00080A10, 0xFF080A10.toInt())) },
             FrameLayout.LayoutParams(-1, c.dp(140), Gravity.TOP).apply { topMargin = c.dp(200) })
         val head = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
-            addView(LinearLayout(c).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                addView(ImageView(c).apply { setImageResource(R.drawable.ic_orangezap_mark) }, LinearLayout.LayoutParams(c.dp(22), c.dp(22)))
-                addView(Ui.spacer(c, c.dp(10), 1))
-                addView(Ui.text(c, "OrangeZap", 18f, Ui.TEXT, true))
-                addView(Ui.text(c, "  ·  ${sectionName(section)}", 18f, Ui.ACCENT, true))
-            })
-            heroTitle = Ui.text(c, "", 30f, Ui.TEXT, true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }
-            addView(heroTitle, LinearLayout.LayoutParams(c.dp(460), -2).apply { topMargin = c.dp(26) })
+            addView(header())
+            heroTitle = Ui.text(c, "", 22f, Ui.TEXT, true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.05f) }
+            addView(heroTitle, LinearLayout.LayoutParams(c.dp(460), -2).apply { topMargin = c.dp(22) })
             heroMeta = Ui.text(c, "", 13f, Ui.TEXT_DIM)
             addView(heroMeta, LinearLayout.LayoutParams(-2, -2).apply { topMargin = c.dp(6) })
-            heroDesc = Ui.text(c, "", 14f, 0xFFD5D8E2.toInt()).apply { maxLines = 4; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.15f) }
+            heroDesc = Ui.text(c, "", 14f, Ui.TEXT_SOFT).apply { maxLines = 4; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.15f) }
             addView(heroDesc, LinearLayout.LayoutParams(c.dp(440), -2).apply { topMargin = c.dp(10) })
         }
         browse.addView(head, FrameLayout.LayoutParams(-2, -2).apply { leftMargin = c.dp(48); topMargin = c.dp(32) })
@@ -108,6 +108,20 @@ class VodActivity : Activity() {
         browse.addView(rowsScroll, FrameLayout.LayoutParams(-1, -1).apply { topMargin = c.dp(292) })
         status = Ui.text(c, "Cargando ${sectionName(section).lowercase()}…", 15f, Ui.TEXT_DIM)
         browse.addView(status, FrameLayout.LayoutParams(-2, -2).apply { leftMargin = c.dp(48); topMargin = c.dp(310) })
+    }
+
+    /** Cabecera como la del U7D: marca (en lugar del logo de canal), "OrangeZap" 13 sp Bold tenue y la sección 24 sp Bold. */
+    private fun header(): View {
+        val c = this
+        return LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            addView(ImageView(c).apply { setImageResource(R.drawable.ic_orangezap_mark) }, LinearLayout.LayoutParams(c.dp(36), c.dp(36)))
+            addView(LinearLayout(c).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(Ui.text(c, "OrangeZap", 13f, Ui.TEXT_DIM, true))
+                addView(Ui.text(c, sectionName(section), 24f, Ui.TEXT, true), LinearLayout.LayoutParams(-2, -2).apply { topMargin = c.dp(2) })
+            }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = c.dp(14) })
+        }
     }
 
     /** Raíces por sección (catálogo de Orange: TV Play y SkyShowtime; Deportes: subcategorías deportivas). */
@@ -169,20 +183,22 @@ class VodActivity : Activity() {
         val c = this
         val f = FrameLayout(c).apply {
             isFocusable = true; isFocusableInTouchMode = true
-            background = Ui.rounded(0xFF1A1C24.toInt(), c.dpf(8f))
+            background = Ui.rounded(0x14FFFFFF, c.dpf(12f))
             clipToOutline = true
         }
         val title = Ui.text(c, item.title, 11f, Ui.TEXT_DIM, true).apply { gravity = Gravity.CENTER; maxLines = 3; setPadding(c.dp(6), 0, c.dp(6), 0) }
         f.addView(title, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
         val img = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         f.addView(img, FrameLayout.LayoutParams(-1, -1))
-        val ring = View(c).apply { background = Ui.rounded(0, c.dpf(8f), Color.WHITE, c.dp(2)); visibility = View.INVISIBLE }
+        val ring = View(c).apply { background = Ui.rounded(0, c.dpf(12f), Color.WHITE, c.dp(3)); visibility = View.INVISIBLE }
         f.addView(ring, FrameLayout.LayoutParams(-1, -1))
+        Ui.shadow(f)
         val url = item.poster ?: item.land
         if (url != null) ImageCache.get(c, url, c.dp(140)) { b -> if (b != null) { img.setImageBitmap(b); title.visibility = View.INVISIBLE } }
         f.setOnFocusChangeListener { v, has ->
             v.animate().cancel()
-            v.animate().scaleX(if (has) 1.1f else 1f).scaleY(if (has) 1.1f else 1f).translationZ(if (has) c.dpf(8f) else 0f).setDuration(140).setInterpolator(Ui.DECEL).start()
+            v.animate().scaleX(if (has) 1.08f else 1f).scaleY(if (has) 1.08f else 1f).translationZ(if (has) c.dpf(8f) else 0f)
+                .setStartDelay(0).setDuration(if (has) 160 else 120).setInterpolator(Ui.FOSI).withLayer().start()
             ring.visibility = if (has) View.VISIBLE else View.INVISIBLE
             if (has) {
                 lastFocused = v
@@ -228,19 +244,19 @@ class VodActivity : Activity() {
         val c = this
         closeDetail()
         Log.i(TAG, "ficha ${item.kind} ${item.id} «${item.title}»")
-        val d = FrameLayout(c).apply { setBackgroundColor(0xFF05060A.toInt()); isClickable = true }
+        val d = FrameLayout(c).apply { setBackgroundColor(0xFF080A10.toInt()); isClickable = true }
+        // imagen 16:9 como el detalle del U7D (400×225 dp, radio 12, fondo blanco 13 % mientras carga)
+        val imgBox = FrameLayout(c).apply { background = Ui.rounded(0x22FFFFFF, c.dpf(12f)) }
         val img = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0f }
-        d.addView(img, FrameLayout.LayoutParams(c.dp(640), -1, Gravity.END))
-        d.addView(View(c).apply { background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFF05060A.toInt(), 0xF005060A.toInt(), 0x0005060A)) },
-            FrameLayout.LayoutParams(c.dp(460), -1, Gravity.END).apply { rightMargin = c.dp(180) })
-        d.addView(View(c).apply { background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x0005060A, 0xFF05060A.toInt())) },
-            FrameLayout.LayoutParams(-1, c.dp(200), Gravity.BOTTOM))
-        ImageCache.get(c, item.land ?: item.poster, c.dp(640)) { b -> if (b != null) { img.setImageBitmap(b); img.animate().alpha(1f).setDuration(220).start() } }
+        imgBox.addView(img, FrameLayout.LayoutParams(-1, -1))
+        Ui.clipRound(imgBox, 12f)
+        d.addView(imgBox, FrameLayout.LayoutParams(c.dp(400), c.dp(225), Gravity.TOP or Gravity.END).apply { topMargin = c.dp(40); rightMargin = c.dp(48) })
+        ImageCache.get(c, item.land ?: item.poster, c.dp(400)) { b -> if (b != null) { img.setImageBitmap(b); img.animate().alpha(1f).setDuration(220).start() } }
         val col = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false }
-        col.addView(Ui.text(c, "OrangeZap  ·  ${sectionName(section)}", 13f, Ui.TEXT_DIM, true))
-        col.addView(Ui.text(c, item.title, 34f, Ui.TEXT, true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(c.dp(520), -2).apply { topMargin = c.dp(18) })
-        col.addView(Ui.text(c, meta(item), 13f, Ui.TEXT_DIM), LinearLayout.LayoutParams(-2, -2).apply { topMargin = c.dp(8) })
-        col.addView(Ui.text(c, item.desc, 14f, 0xFFD5D8E2.toInt()).apply { maxLines = 6; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.15f) }, LinearLayout.LayoutParams(c.dp(500), -2).apply { topMargin = c.dp(14) })
+        col.addView(header())
+        col.addView(Ui.text(c, item.title, 24f, Ui.TEXT, true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.05f) }, LinearLayout.LayoutParams(c.dp(436), -2).apply { topMargin = c.dp(22) })
+        col.addView(Ui.text(c, meta(item), 13f, Ui.TEXT_DIM), LinearLayout.LayoutParams(c.dp(436), -2).apply { topMargin = c.dp(8) })
+        col.addView(Ui.text(c, item.desc, 14f, Ui.TEXT_SOFT).apply { maxLines = 6; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.15f) }, LinearLayout.LayoutParams(c.dp(436), -2).apply { topMargin = c.dp(10) })
         val msg = Ui.text(c, "", 13f, Ui.ACCENT, true)
         val buttons = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false; clipToPadding = false; setPadding(c.dp(6), c.dp(6), c.dp(6), c.dp(6)) }
         col.addView(buttons, LinearLayout.LayoutParams(-2, -2).apply { topMargin = c.dp(20); leftMargin = -c.dp(6) })
@@ -251,9 +267,15 @@ class VodActivity : Activity() {
         Ui.fadeIn(col, 10f, 180)
         if (item.kind == 'M') {
             val play = Ui.Pill(c, "Reproducir", R.drawable.ic_play, large = true)
-            play.onPress { startActivity(Intent(c, VodPlayerActivity::class.java).putExtra("id", item.id).putExtra("title", item.title).putStringArrayListExtra("svc", ArrayList(item.services))) }
+            play.onPress { startActivity(playIntent(item.id, item.title, item.title, "", item.land ?: item.poster, item.services, "M:${item.id}")) }
             buttons.addView(play)
             play.requestFocus()
+            // 0.8.22 (foto de David, «No ticket for movie…»): aviso antes de entrar si el título no está en ningún SVOD
+            // contratado (sin ticket de alquiler/compra no se podrá ver); el botón sigue activo por si hay ticket.
+            if (item.services.isNotEmpty()) io.execute {
+                val ent = try { api.entitlements() } catch (_: Exception) { return@execute }
+                if (item.services.none { it in ent }) ui.post { if (detail === d) msg.text = "No está en tus paquetes de Orange: solo se podrá ver si lo tienes alquilado o comprado." }
+            }
         } else {
             // Serie: temporadas (pastillas) + episodios (tarjetas 16:9)
             val seasons = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false; clipToPadding = false }
@@ -292,16 +314,17 @@ class VodActivity : Activity() {
                 if (detail !== d) return@post
                 msg.text = if (list.isEmpty()) "No hay episodios disponibles." else "${list.size} episodios · abajo para elegir"
                 for (e in list) {
-                    val f = FrameLayout(c).apply { isFocusable = true; background = Ui.rounded(0xFF1A1C24.toInt(), c.dpf(8f)); clipToOutline = true }
+                    val f = FrameLayout(c).apply { isFocusable = true; background = Ui.rounded(0x14FFFFFF, c.dpf(12f)); clipToOutline = true }
                     val img = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
                     f.addView(img, FrameLayout.LayoutParams(-1, -1))
                     f.addView(View(c).apply { background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x00000000, 0xE0000000.toInt())) }, FrameLayout.LayoutParams(-1, c.dp(50), Gravity.BOTTOM))
                     f.addView(Ui.text(c, "T${e.season} E${e.episode} · ${e.title}", 11f, Ui.TEXT, true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(c.dp(8), 0, c.dp(8), c.dp(6)) })
-                    val ring = View(c).apply { background = Ui.rounded(0, c.dpf(8f), Color.WHITE, c.dp(2)); visibility = View.INVISIBLE }
+                    val ring = View(c).apply { background = Ui.rounded(0, c.dpf(12f), Color.WHITE, c.dp(3)); visibility = View.INVISIBLE }
+                    Ui.shadow(f)
                     f.addView(ring, FrameLayout.LayoutParams(-1, -1))
                     ImageCache.get(c, e.land ?: e.poster, c.dp(200)) { b -> if (b != null) img.setImageBitmap(b) }
-                    f.setOnFocusChangeListener { v, has -> v.animate().scaleX(if (has) 1.08f else 1f).scaleY(if (has) 1.08f else 1f).setDuration(140).start(); ring.visibility = if (has) View.VISIBLE else View.INVISIBLE }
-                    f.setOnClickListener { startActivity(Intent(c, VodPlayerActivity::class.java).putExtra("id", e.id).putExtra("title", "${item.title} · T${e.season} E${e.episode} · ${e.title}").putStringArrayListExtra("svc", ArrayList(e.services))) }
+                    f.setOnFocusChangeListener { v, has -> v.animate().cancel(); v.animate().scaleX(if (has) 1.06f else 1f).scaleY(if (has) 1.06f else 1f).translationZ(if (has) c.dpf(8f) else 0f).setStartDelay(0).setDuration(if (has) 160 else 120).setInterpolator(Ui.FOSI).withLayer().start(); ring.visibility = if (has) View.VISIBLE else View.INVISIBLE }
+                    f.setOnClickListener { val ep = "T${e.season} E${e.episode} · ${e.title}"; startActivity(playIntent(e.id, "${item.title} · $ep", item.title, ep, e.land ?: e.poster ?: item.land ?: item.poster, e.services, "S:${item.id}")) }
                     f.id = View.generateViewId()
                     if (eps.childCount == 0) { firstEp = f.id; seasons.forEach { it.nextFocusDownId = f.id } }
                     eps.addView(f, LinearLayout.LayoutParams(c.dp(176), c.dp(99)).apply { rightMargin = c.dp(14) })
@@ -309,6 +332,82 @@ class VodActivity : Activity() {
             }
         }
     }
+
+    /** Reproductor VOD: título completo para los controles, serie/película y episodio (pantalla de carga), imagen y
+     *  clave para la fila «En curso» (una por película, una por serie). */
+    private fun playIntent(id: String, title: String, series: String, episode: String, img: String?, svc: List<String>, key: String) =
+        Intent(this, VodPlayerActivity::class.java).putExtra("id", id).putExtra("title", title).putExtra("series", series)
+            .putExtra("episode", episode).putExtra("img", img).putExtra("sec", section.toString()).putExtra("key", key)
+            .putStringArrayListExtra("svc", ArrayList(svc))
+
+    // ---------------- fila «En curso» (0.8.22) ----------------
+    private var cursoRow: View? = null
+
+    /** Fila «En curso» arriba del todo (películas a medias y series empezadas de esta sección), tarjetas 16:9 con lo que
+     *  queda y una barra de progreso naranja (propuesta Figma 53-1690). Se rehace al volver del reproductor. */
+    private fun buildCurso() {
+        val c = this
+        val list = VodResume.forSection(c, section)
+        val old = cursoRow
+        val hadFocus = old?.findFocus() != null
+        val firstWasCurso = old != null && firstCard != null && isInside(firstCard!!, old)
+        if (old != null) { rowsCol.removeView(old); cursoRow = null; if (firstWasCurso) firstCard = null }
+        if (list.isEmpty()) {
+            val r0 = rowsCol.getChildAt(0)
+            if (firstWasCurso && r0 != null) { firstCard = firstIn(r0); if (hadFocus && detail == null) firstCard?.requestFocus() }
+            return
+        }
+        status.visibility = View.GONE
+        val row = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false }
+        row.addView(Ui.text(c, "En curso", 16f, Ui.TEXT, true), LinearLayout.LayoutParams(-2, -2).apply { leftMargin = c.dp(48); bottomMargin = c.dp(8) })
+        val strip = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false; clipToPadding = false; setPadding(c.dp(48), c.dp(8), c.dp(48), c.dp(10)) }
+        val hs = HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; isFocusable = false; clipChildren = false; clipToPadding = false; overScrollMode = View.OVER_SCROLL_NEVER; addView(strip) }
+        for (e in list) strip.addView(cursoCard(e, row), LinearLayout.LayoutParams(c.dp(176), c.dp(99)).apply { rightMargin = c.dp(14) })
+        row.addView(hs, LinearLayout.LayoutParams(-1, -2))
+        rowsCol.addView(row, 0, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = c.dp(14) })
+        cursoRow = row
+        val first = strip.getChildAt(0)
+        if (firstCard == null || firstWasCurso) {
+            firstCard = first
+            if (detail == null && (old == null || hadFocus)) first.requestFocus()
+        }
+    }
+
+    private fun isInside(v: View, parent: View): Boolean { var p: Any? = v; while (p is View) { if (p === parent) return true; p = p.parent }; return false }
+    private fun firstIn(row: View): View? { val g = row as? ViewGroup ?: return null; for (i in 0 until g.childCount) { val v = g.getChildAt(i); if (v is HorizontalScrollView) return (v.getChildAt(0) as? ViewGroup)?.getChildAt(0) }; return null }
+
+    private fun cursoCard(e: VodResume.Entry, row: View): View {
+        val c = this
+        val f = FrameLayout(c).apply { isFocusable = true; isFocusableInTouchMode = true; background = Ui.rounded(0x14FFFFFF, c.dpf(12f)); clipToOutline = true }
+        val img = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+        f.addView(img, FrameLayout.LayoutParams(-1, -1))
+        f.addView(View(c).apply { background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x00000000, 0xE0000000.toInt())) }, FrameLayout.LayoutParams(-1, c.dp(60), Gravity.BOTTOM))
+        val label = if (e.episode.isNotBlank()) "${e.series} · ${e.episode.substringBefore(" · ")}" else e.title
+        val col = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(Ui.text(c, label, 11f, Ui.TEXT, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            addView(Ui.text(c, VodResume.leftLabel(e.leftMs), 11f, Ui.TEXT_DIM, true), LinearLayout.LayoutParams(-2, -2).apply { topMargin = c.dp(2) })
+            val bar = Ui.Progress(c, 3); bar.set(e.fraction)
+            addView(bar, LinearLayout.LayoutParams(-1, c.dp(3)).apply { topMargin = c.dp(5) })
+        }
+        f.addView(col, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(c.dp(8), 0, c.dp(8), c.dp(7)) })
+        val ring = View(c).apply { background = Ui.rounded(0, c.dpf(12f), Color.WHITE, c.dp(3)); visibility = View.INVISIBLE }
+        f.addView(ring, FrameLayout.LayoutParams(-1, -1))
+        Ui.shadow(f)
+        if (e.image != null) ImageCache.get(c, e.image, c.dp(200)) { b -> if (b != null) img.setImageBitmap(b) }
+        val hero = VodItem('M', e.videoId, if (e.series.isNotBlank()) e.series else e.title, e.episode.ifBlank { VodResume.leftLabel(e.leftMs) }, land = e.image)
+        f.setOnFocusChangeListener { v, has ->
+            v.animate().cancel()
+            v.animate().scaleX(if (has) 1.06f else 1f).scaleY(if (has) 1.06f else 1f).translationZ(if (has) c.dpf(8f) else 0f)
+                .setStartDelay(0).setDuration(if (has) 160 else 120).setInterpolator(Ui.FOSI).withLayer().start()
+            ring.visibility = if (has) View.VISIBLE else View.INVISIBLE
+            if (has) { lastFocused = v; ui.removeCallbacks(heroPending); heroNext = hero; ui.postDelayed(heroPending, 220); rowsScroll.smoothScrollTo(0, row.top) }
+        }
+        f.setOnClickListener { Log.i(TAG, "En curso: ${e.key} ${e.videoId} en ${Ui.clock(e.posMs)}"); startActivity(playIntent(e.videoId, e.title, e.series.ifBlank { e.title }, e.episode, e.image, e.services, e.key)) }
+        return f
+    }
+
+    override fun onRestart() { super.onRestart(); buildCurso() }
 
     private fun closeDetail(): Boolean {
         val d = detail ?: return false
