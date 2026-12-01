@@ -34,6 +34,8 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
     private lateinit var loading: LinearLayout
     private lateinit var loader: LoadingBar
     private lateinit var center: TextView
+    /** 0.8.26 (B22): velo negro opaco sobre el SurfaceView hasta el primer fotograma real. */
+    private lateinit var veil: View
     private var videoId = ""
     private var fullTitle = ""
     private var paused = false
@@ -74,6 +76,10 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
         surface = SurfaceView(c)
         surface.setZOrderOnTop(false)
         root.addView(surface, FrameLayout.LayoutParams(-1, -1))
+        // 0.8.26 (B22): cubre el hueco del SurfaceView hasta el primer fotograma; si se quitaba
+        // el bloque de carga al avanzar solo el audio, quedaban ~2 s de negro arriba y una franja de vídeo abajo.
+        veil = View(c).apply { setBackgroundColor(android.graphics.Color.BLACK) }
+        root.addView(veil, FrameLayout.LayoutParams(-1, -1))
         // carga (Figma 54-1019): barra + "Cargando…", 12 dp, título 16 sp y episodio 13 sp
         loader = LoadingBar(c)
         loading = LinearLayout(c).apply {
@@ -146,11 +152,15 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
             val p = player ?: return
             val d = p.durationMs(); val pos = p.positionMs()
             if (d > 0) lastDur = d
-            // 0.8.22: con túnel el aviso de primer fotograma puede no llegar; si la posición avanza, ya se está viendo
-            if (phase == Phase.LOADING && pos > 0 && lastPos >= 0 && pos > lastPos) markReady("la posición avanza")
-            if (phase == Phase.LOADING && d > 0 && pos > 0) markReady("hay duración y posición")
+            // 0.8.26 (B22): la posición (audio) puede avanzar antes de que el SurfaceView abra el hueco.
+            // No se marca listo al instante: se espera el aviso de fotograma, o 600 ms tras el primer avance.
+            if (phase == Phase.LOADING && pos > 0 && lastPos >= 0 && pos > lastPos) {
+                ui.removeCallbacks(posReady)
+                ui.postDelayed(posReady, 600)
+            }
             lastPos = pos
-            if (d > 0 && ready) shift.bindVod(fullTitle, pos, d)
+            val dur = if (d > 0) d else lastDur
+            if (dur > 0 && ready && shift.showing) shift.bindVod(fullTitle, pos, dur)
             ui.postDelayed(this, 500)
         }
     }
@@ -180,10 +190,20 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
         phase = Phase.PLAYING
         ready = true; everPlayed = true
         center.visibility = View.GONE
-        hideLoading(); showOsd()
+        hideLoading()
         ui.removeCallbacks(readyWatch)
+        ui.removeCallbacks(posReady)
         Log.i(VodActivity.TAG, "VOD $videoId: listo ($why)")
+        // Un fotograma después de quitar el bloque de carga: el SurfaceView abre el hueco y se retira el velo.
+        // Mostrar el OSD entonces, y ocultarlo a los 4 s (antes el tiempo se congelaba y el OSD no se iba).
+        surface.post {
+            if (isFinishing) return@post
+            veil.visibility = View.GONE
+            showOsd()
+        }
     }
+
+    private val posReady = Runnable { if (phase == Phase.LOADING) markReady("posición avanza (espera al fotograma)") }
 
     /** Si a los 8 s no ha llegado el aviso, se entra igual cuando ya hay posición o duración. */
     private val readyWatch = object : Runnable {
@@ -200,6 +220,7 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
         loading.animate().cancel(); loading.alpha = 1f; loading.visibility = View.VISIBLE; loader.start()
         if (loading.parent == null) root.addView(loading, FrameLayout.LayoutParams(-1, -1))
         center.visibility = View.GONE
+        veil.visibility = View.VISIBLE
         shift.hideNow(); pill.out()
     }
 
@@ -216,7 +237,8 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
     /** Controles y pastilla juntos; se van a los 4 s salvo en pausa. [icon] = icono de la pastilla (por defecto pausa/play). */
     private val hideOsd = Runnable { if (!paused) { shift.hideAfter(0); pill.out() } }
     private val pillState = Runnable { if (ready && shift.showing) pill.show(stateIcon(), "", null, sticky = true, crossfade = false) }
-    private fun stateIcon() = if (paused) R.drawable.ic_pause else R.drawable.ic_play
+    // 0.8.26 (B22): en reproducción se muestra pausa (la acción), en pausa se muestra play. Antes estaba al revés.
+    private fun stateIcon() = if (paused) R.drawable.ic_play else R.drawable.ic_pause
     private fun showOsd(icon: Int = 0, label: String = "") {
         if (!ready) return
         player?.let { p -> val d = p.durationMs(); if (d > 0) shift.bindVod(fullTitle, p.positionMs(), d) }

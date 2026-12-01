@@ -2,14 +2,21 @@ package es.davidparamo.zaptv
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Paint
 import android.os.SystemClock
+import android.text.Layout
 import android.text.TextUtils
+import android.view.Choreographer
+import android.view.View
 import android.widget.TextView
 
 /**
- * 0.8.25 (B20/B21, petición de David): si el texto no cabe, en lugar de elipsis se desplaza en bucle
- * (tipo ticker de Bloomberg), con un hueco al repetir. Títulos, nombres de programa y teclas (maxLines ≤ 2);
- * las sinopsis de varias líneas siguen con elipsis. [Ui.text] devuelve esta vista, así el ticker es de toda la app.
+ * Si el texto de una línea (título, canal, teclas) no cabe, se desplaza en bucle (tipo Bloomberg).
+ * Las sinopsis de varias líneas siguen con elipsis.
+ *
+ * 0.8.26 (B24/B27): nunca usa capa hardware (buildLayer sobre TickerText colgaba el compositor del Sagemcom
+ * y rompía el recorte de los paneles del PiP). El avance lo marca un solo Choreographer para todas las
+ * instancias; no se pide requestLayout al arrancar el ticker, y FullRedrawFrame no rehace la pantalla entera.
  */
 class TickerText(c: Context) : TextView(c) {
     private var shift = 0f
@@ -17,17 +24,17 @@ class TickerText(c: Context) : TextView(c) {
     private var rolling = false
     private var last = 0L
     private var savedEllipsize: TextUtils.TruncateAt? = TextUtils.TruncateAt.END
-    private val tick = object : Runnable {
-        override fun run() {
-            if (!rolling || loop <= 0f || !isShown) return
-            val now = SystemClock.uptimeMillis()
-            val dt = if (last == 0L) 0f else (now - last) / 1000f
-            last = now
-            shift += SPEED * dt
-            while (shift >= loop) shift -= loop
-            invalidate()
-            postOnAnimation(this)
-        }
+    private var savedSingle = false
+    private var enrolled = false
+
+    init {
+        // Nunca capa hardware: withLayer()/buildLayer en esta vista bloqueó la app (B27) y pintó el texto
+        // del PiP dentro de la ventana, sin relleno y recortado (B25).
+        super.setLayerType(LAYER_TYPE_NONE, null)
+    }
+
+    override fun setLayerType(type: Int, paint: Paint?) {
+        super.setLayerType(LAYER_TYPE_NONE, paint)
     }
 
     override fun onTextChanged(t: CharSequence, start: Int, before: Int, count: Int) {
@@ -48,9 +55,11 @@ class TickerText(c: Context) : TextView(c) {
     override fun onDraw(canvas: Canvas) {
         val lay = layout
         if (!rolling || lay == null || loop <= 0f) { super.onDraw(canvas); return }
-        val pl = paddingLeft.toFloat(); val pt = paddingTop.toFloat()
+        val pl = paddingLeft.toFloat()
+        val pt = paddingTop.toFloat() + extendedPaddingTop
         val save = canvas.save()
-        canvas.clipRect(paddingLeft, 0, width - paddingRight, height)
+        // recorte al área de contenido: el relleno izquierdo/derecho se respeta (B25: «D» recortada, texto a ras)
+        canvas.clipRect(paddingLeft, 0, (width - paddingRight).coerceAtLeast(paddingLeft), height)
         canvas.translate(pl - shift, pt)
         lay.draw(canvas)
         canvas.translate(loop, 0f)
@@ -61,39 +70,85 @@ class TickerText(c: Context) : TextView(c) {
     private fun revise() {
         val avail = width - paddingLeft - paddingRight
         if (avail <= 0) { stop(); return }
-        // sinopsis (3+ líneas): se quedan con elipsis; títulos y nombres (1-2 líneas) pasan a ticker
+        // sinopsis (3+ líneas): se quedan con elipsis
         val title = maxLines in 1..2 || isSingleLine
         if (!title) { stop(); return }
-        // medir el texto completo, no el recortado
-        val tw = android.text.Layout.getDesiredWidth(text ?: "", paint)
-        val lay = layout
-        val need = if (text.isNullOrEmpty()) false
-            else if (isSingleLine || maxLines == 1) tw > avail + 1f
-            else lay != null && lay.lineCount >= 2 && lay.getEllipsisCount(lay.lineCount - 1) > 0
+        val raw = text ?: ""
+        if (raw.isEmpty()) { stop(); return }
+        val tw = Layout.getDesiredWidth(raw, paint)
+        // 2 px de holgura: el antialias del último glifo no debe activar el ticker ni recortar la letra
+        val need = tw > avail + 2f
         if (need && !rolling) {
             savedEllipsize = ellipsize
+            savedSingle = isSingleLine
             ellipsize = null
-            setSingleLine(true)
-            setHorizontallyScrolling(true)
+            // no setSingleLine / setHorizontallyScrolling: piden layout y recortan el padding
             rolling = true
             loop = tw + context.dpf(GAP_DP)
             last = 0L; shift = 0f
-            postOnAnimation(tick)
+            enroll()
+            invalidate()
         } else if (!need && rolling) {
             ellipsize = savedEllipsize
-            setHorizontallyScrolling(false)
             stop()
-            requestLayout()
+            invalidate()
         } else if (need) {
             loop = tw + context.dpf(GAP_DP)
-            if (last == 0L) postOnAnimation(tick)
+            enroll()
         }
+    }
+
+    private fun step() {
+        if (!rolling || loop <= 0f || !isShown) return
+        val now = SystemClock.uptimeMillis()
+        val dt = if (last == 0L) 0f else (now - last) / 1000f
+        last = now
+        shift += SPEED * dt
+        while (shift >= loop) shift -= loop
+        // solo esta vista, no el padre (FullRedrawFrame no debe enterarse como árbol completo)
+        invalidate(paddingLeft, 0, (width - paddingRight).coerceAtLeast(paddingLeft), height)
+    }
+
+    private fun enroll() {
+        if (enrolled) return
+        enrolled = true
+        Engine.add(this)
     }
 
     private fun stop() {
         rolling = false; loop = 0f; shift = 0f; last = 0L
-        removeCallbacks(tick)
-        invalidate()
+        if (enrolled) { enrolled = false; Engine.remove(this) }
+    }
+
+    private object Engine {
+        private val live = ArrayList<TickerText>(8)
+        private var ticking = false
+        private val frame = object : Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
+                ticking = false
+                var i = 0
+                while (i < live.size) {
+                    val v = live[i]
+                    if (v.rolling && v.isShown && v.windowVisibility == View.VISIBLE) v.step()
+                    i++
+                }
+                if (live.isNotEmpty()) {
+                    ticking = true
+                    Choreographer.getInstance().postFrameCallback(this)
+                }
+            }
+        }
+        fun add(v: TickerText) {
+            if (v in live) return
+            live.add(v)
+            if (!ticking) {
+                ticking = true
+                Choreographer.getInstance().postFrameCallback(frame)
+            }
+        }
+        fun remove(v: TickerText) {
+            live.remove(v)
+        }
     }
 
     companion object {

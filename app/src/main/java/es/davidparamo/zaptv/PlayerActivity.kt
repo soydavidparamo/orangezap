@@ -716,6 +716,27 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             return super.dispatchKeyEvent(event)
         }
         if (isOk(k)) {
+            // 0.8.26 (B8): con el PiP visible, OK largo cambia la talla aunque no estemos en modo control
+            // (antes abría el menú de opciones). También cuenta un UP ≥ 400 ms sin repeticiones (mando / adb).
+            val longOk = event.eventTime - event.downTime >= 400 || event.isLongPress
+            if (p != null) {
+                if (down) {
+                    if (event.repeatCount == 0) okLongFired = false
+                    else if (!okLongFired && longOk) {
+                        okLongFired = true; swallowOk = true; pipOkLong = true
+                        togglePipSize(); setPipControl(true)
+                    }
+                } else {
+                    if (!okLongFired && longOk) {
+                        okLongFired = true; pipOkLong = true
+                        togglePipSize(); setPipControl(true)
+                    } else if (!okLongFired) {
+                        if (u7d != null) showCatchupBar("OK") else openMenu()
+                    }
+                    if (!down) pipOkLong = false
+                }
+                return true
+            }
             if (down) {
                 if (event.repeatCount == 0) okLongFired = false
                 else if (!okLongFired && event.eventTime - event.downTime >= 450) { okLongFired = true; swallowOk = true; openOptions() }

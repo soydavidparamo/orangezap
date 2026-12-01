@@ -12,8 +12,8 @@ android {
         applicationId = "es.davidparamo.zaptv"
         minSdk = 28
         targetSdk = 34
-        versionCode = 34
-        versionName = "0.8.25"
+        versionCode = 35
+        versionName = "0.8.26"
         // Sin código nativo: no hace falta abiFilters (el aparato es armeabi-v7a).
     }
 

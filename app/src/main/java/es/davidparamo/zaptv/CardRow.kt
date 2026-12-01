@@ -210,7 +210,9 @@ class CardRow(
             val col = LinearLayout(c).apply {
                 orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false
                 addView(card, LinearLayout.LayoutParams(m.w, m.h))
-                addView(label, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, c.dp(20)).apply { topMargin = c.dp(10); gravity = Gravity.CENTER_HORIZONTAL })
+                // 0.8.26 (B23): ancho FIJO de la tarjeta. WRAP_CONTENT + INVISIBLE dejaba el hueco
+                // del nombre largo («Neox 28 HD» cabía, «Paramount Network» no: ocupaba más que la tarjeta).
+                addView(label, LinearLayout.LayoutParams(m.w, c.dp(20)).apply { topMargin = c.dp(10); gravity = Gravity.CENTER_HORIZONTAL })
             }
             row.addView(col, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = m.gap })
             cards += card; labels += label
@@ -253,7 +255,10 @@ class CardRow(
         return LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; visibility = INVISIBLE
             // 0.8.9: sin el número en círculo junto al nombre (se cortaba); el número queda solo bajo el logo
-            addView(Ui.text(c, ch.name, 13.5f, Color.WHITE, true).apply { maxLines = 1 })
+            // 0.8.26 (B23): el nombre no ensancha la columna (elipsis o ticker dentro de m.w)
+            addView(Ui.text(c, ch.name, 13.5f, Color.WHITE, true).apply {
+                maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+            }, LinearLayout.LayoutParams(-1, -2))
         }
     }
 

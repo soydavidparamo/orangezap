@@ -74,14 +74,17 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
     private val chTitle = Ui.text(c, title, 14f, Color.WHITE, true).apply {
         maxLines = 1; includeFontPadding = false; setPadding(ti(20f), ti(10f), ti(20f), ti(10f)); background = topRounded(0x99000000.toInt())
         gravity = Gravity.TOP or Gravity.START
+        setLayerType(LAYER_TYPE_NONE, null)
     }
     private val prog = Ui.text(c, "", 14f, Color.BLACK, true).apply {
         maxLines = 1; includeFontPadding = false
         setPadding(ti(20f), ti(10f), ti(20f), ti(10f)); background = topRounded(Color.WHITE); gravity = Gravity.TOP or Gravity.START
+        setLayerType(LAYER_TYPE_NONE, null)
     }
     private val hint = Ui.text(c, "", 13f, Color.WHITE, false).apply {
         setSingleLine(true); includeFontPadding = false; setPadding(ti(20f), 0, ti(20f), ti(10f))
         background = Ui.rounded(0x99000000.toInt(), tx(16f)); gravity = Gravity.BOTTOM or Gravity.START
+        setLayerType(LAYER_TYPE_NONE, null)
     }
     /**
      * 0.8.23 (fallo en la tele, foto de David): las cajas recortan ELLAS MISMAS a sus límites. clipChildren=true de una
@@ -121,7 +124,9 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
 
     private companion object {
         /** Alto de las cajas que recortan los paneles, en px del Figma (asoman como mucho 83 px arriba y 44 abajo). */
-        const val ABOVE_H = 88f; const val BELOW_H = 48f
+        // 0.8.26 (B25): 110 px para que canal+programa a 14 sp + relleno 20/10 quepan enteros encima de la ventana
+        // (el Figma era 88 px pensado para 10 sp). Teclas, 56 px.
+        const val ABOVE_H = 110f; const val BELOW_H = 56f
         /** Figma «Ease in and out back» = cubic-bezier(0.7, −0.4, 0.4, 1.4); Smart Animate de 500 ms. */
         val BACK: android.view.animation.Interpolator = android.view.animation.PathInterpolator(0.7f, -0.4f, 0.4f, 1.4f)
         const val MS = 500L
@@ -132,7 +137,7 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
          * (6.1A, 6.1B, 6.2A, 6.2B). Canal: 617−622, 578−624, 541−624, 589−592. Programa: 622−622, 638−624, 578−624,
          * 602−592. Teclas: 741−622, 709−624, 777−624, 705−592. Ventana: 622, 624, 624, 592 (sube 32 px al final).
          */
-        val TITLE_Y = floatArrayOf(-5f, -46f, -83f, -3f)
+        val TITLE_Y = floatArrayOf(-5f, -46f, -83f, -52f)
         val PROG_Y = floatArrayOf(0f, 14f, -46f, 10f)
         val HINT_Y = floatArrayOf(119f, 85f, 153f, 113f)
         val WIN_Y = floatArrayOf(0f, 2f, 2f, -30f)
@@ -146,10 +151,14 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
         addView(veil, LayoutParams(wPx, hPx).apply { setMargins(pad, pad, pad, pad) })
         addView(CornerMask(c), LayoutParams(wPx, hPx).apply { setMargins(pad, pad, pad, pad) })
         // paneles por DEBAJO de la ventana (orden del Figma: canal, teclas, programa, ventana)
-        above.addView(chTitle, LayoutParams(winW, panelH))
-        above.addView(prog, LayoutParams(winW, panelH))
+        // 0.8.26 (B25): alto WRAP, no 267 px. El texto se mide con su relleno; no se pinta a ras ni se recorta la última letra.
+        val strip = LayoutParams(winW, LayoutParams.WRAP_CONTENT)
+        above.setLayerType(LAYER_TYPE_NONE, null)
+        below.setLayerType(LAYER_TYPE_NONE, null)
+        above.addView(chTitle, strip)
+        above.addView(prog, LayoutParams(winW, LayoutParams.WRAP_CONTENT))
         addView(above, LayoutParams(winW, ti(ABOVE_H) + overlap).apply { leftMargin = inset; topMargin = inset - ti(ABOVE_H) })
-        below.addView(hint, LayoutParams(winW, panelH))
+        below.addView(hint, LayoutParams(winW, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         addView(below, LayoutParams(winW, ti(BELOW_H) + overlap).apply { leftMargin = inset; topMargin = inset + winH - overlap })
         // marco (sombra + relleno + borde): ocupa la vista más 6 dp por lado para que quepa la sombra
         val sh = c.dp(6)

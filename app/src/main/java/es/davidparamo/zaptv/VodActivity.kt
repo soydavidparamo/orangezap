@@ -40,8 +40,9 @@ class VodActivity : Activity() {
         fun sectionName(s: Char) = when (s) { 'C' -> "Cine"; 'S' -> "Series"; else -> "Deportes" }
         /** Alto de la imagen del destacado y punto donde empiezan las filas (dp). */
         const val HERO_IMG = 338
-        const val HERO_ROWS = 292
-        const val HERO_SCRIM = 360
+        /** Mínimo bajo el texto del destacado; el resto lo marca el alto real de la columna (B26). */
+        const val HERO_ROWS_MIN = 200
+        const val HERO_SCRIM = 400
     }
 
     private val ui = Handler(Looper.getMainLooper())
@@ -54,6 +55,7 @@ class VodActivity : Activity() {
     private lateinit var heroTitle: TextView
     private lateinit var heroMeta: TextView
     private lateinit var heroDesc: TextView
+    private lateinit var heroHead: LinearLayout
     private lateinit var rowsScroll: ScrollView
     private lateinit var rowsCol: LinearLayout
     private lateinit var status: TextView
@@ -102,11 +104,11 @@ class VodActivity : Activity() {
             setPadding(0, c.dp(12), 0, c.dp(260)) // holgura para la escala 1,08 del foco de la primera fila
         }
         rowsScroll.addView(rowsCol)
-        browse.addView(rowsScroll, FrameLayout.LayoutParams(-1, -1).apply { topMargin = c.dp(HERO_ROWS) })
+        browse.addView(rowsScroll, FrameLayout.LayoutParams(-1, -1).apply { topMargin = c.dp(HERO_ROWS_MIN) })
         heroImg = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0f }
         browse.addView(heroImg, FrameLayout.LayoutParams(c.dp(600), c.dp(HERO_IMG), Gravity.TOP or Gravity.END))
         browse.addView(HeroScrim(c), FrameLayout.LayoutParams(-1, c.dp(HERO_SCRIM), Gravity.TOP))
-        val head = LinearLayout(c).apply {
+        heroHead = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
             addView(header())
             heroTitle = Ui.text(c, "", 22f, Ui.TEXT, true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.05f) }
@@ -115,10 +117,22 @@ class VodActivity : Activity() {
             addView(heroMeta, LinearLayout.LayoutParams(c.dp(460), -2).apply { topMargin = c.dp(6) })
             heroDesc = Ui.text(c, "", 14f, Ui.TEXT_SOFT).apply { maxLines = 4; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.15f) }
             addView(heroDesc, LinearLayout.LayoutParams(c.dp(440), -2).apply { topMargin = c.dp(10) })
+            addOnLayoutChangeListener { _, _, _, _, b, _, _, _, ob -> if (b != ob) placeRows() }
         }
-        browse.addView(head, FrameLayout.LayoutParams(-2, -2).apply { leftMargin = c.dp(48); topMargin = c.dp(32) })
+        browse.addView(heroHead, FrameLayout.LayoutParams(-2, -2).apply { leftMargin = c.dp(48); topMargin = c.dp(32) })
         status = Ui.text(c, "Cargando ${sectionName(section).lowercase()}…", 15f, Ui.TEXT_DIM)
-        browse.addView(status, FrameLayout.LayoutParams(-2, -2).apply { leftMargin = c.dp(48); topMargin = c.dp(HERO_ROWS + 18) })
+        browse.addView(status, FrameLayout.LayoutParams(-2, -2).apply { leftMargin = c.dp(48); topMargin = c.dp(HERO_ROWS_MIN + 18) })
+    }
+
+    /** 0.8.26 (B26): las filas empiezan justo bajo el texto del destacado, no a un 292 dp fijo
+     *  que dejaba un hueco enorme cuando el héroe era corto (En curso, T1 E1). */
+    private fun placeRows() {
+        val c = this
+        val top = (heroHead.bottom + c.dp(16)).coerceAtLeast(c.dp(HERO_ROWS_MIN))
+        val rp = rowsScroll.layoutParams as FrameLayout.LayoutParams
+        if (rp.topMargin != top) { rp.topMargin = top; rowsScroll.layoutParams = rp }
+        val sp = status.layoutParams as FrameLayout.LayoutParams
+        if (sp.topMargin != top + c.dp(8)) { sp.topMargin = top + c.dp(8); status.layoutParams = sp }
     }
 
     /** Cabecera como la del U7D: marca (en lugar del logo de canal), "OrangeZap" 13 sp Bold tenue y la sección 24 sp Bold. */
@@ -460,9 +474,11 @@ private class HeroScrim(c: android.content.Context) : View(c) {
     private var ver: android.graphics.Shader? = null
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         // imagen a la derecha (600/960 ≈ 0,625 del ancho a 1080p); a la izquierda, opaco (columna del título)
+        // 0.8.26 (B26): el cartel empieza a 600/960; se cubre su borde izquierdo (opaco un tramo
+        // dentro de la imagen) y el velo llega a alfa 0 en el borde derecho.
         val imgStart = 1f - 600f / 960f
         val hColors = intArrayOf(bg, bg, 0xF2080A10.toInt(), 0x99080A10.toInt(), 0x40080A10.toInt(), 0x00080A10)
-        val hPos = floatArrayOf(0f, imgStart, imgStart + 0.12f, 0.70f, 0.88f, 1f)
+        val hPos = floatArrayOf(0f, imgStart + 0.10f, imgStart + 0.22f, 0.72f, 0.90f, 1f)
         hor = android.graphics.LinearGradient(0f, 0f, w.toFloat(), 0f, hColors, hPos, android.graphics.Shader.TileMode.CLAMP)
         val vColors = intArrayOf(0x00080A10, 0x00080A10, 0xE6080A10.toInt(), bg)
         val vPos = floatArrayOf(0f, 0.55f, 0.82f, 1f)

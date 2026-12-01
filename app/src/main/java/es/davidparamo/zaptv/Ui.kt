@@ -119,9 +119,10 @@ object Ui {
             v.animate().cancel()
             v.alpha = 0f; v.translationX = dx; v.translationY = dy
             // capa hardware solo en vistas simples: en un ViewGroup la capa recorta a sus límites a los hijos escalados
-            // por el foco (pastillas y tarjetas con esquinas cortadas durante la entrada)
+            // por el foco (pastillas y tarjetas con esquinas cortadas durante la entrada).
+            // 0.8.26 (B27): nunca withLayer en TickerText (buildLayer colgaba el compositor).
             val anim = v.animate().alpha(1f).translationX(0f).translationY(0f).setStartDelay(i * stepMs).setDuration(ms).setInterpolator(DECEL)
-            if (v !is ViewGroup) anim.withLayer()
+            if (v !is ViewGroup && v !is TickerText) anim.withLayer()
             anim.start()
             i++
         }
@@ -160,7 +161,7 @@ object Ui {
                 .translationZ(if (has) c.dpf(liftDp) else 0f)
                 .setDuration(ANIM_MS)
                 .setInterpolator(FOSI)
-                .withLayer()
+                .apply { if (view !is TickerText) withLayer() }
                 .start()
             (view.tag as? FocusAware)?.onFocus(has)
         }
@@ -171,7 +172,7 @@ object Ui {
         v.animate().cancel()
         v.alpha = 0f; v.translationY = v.context.dpf(dyDp)
         val anim = v.animate().alpha(1f).translationY(0f).setStartDelay(0).setDuration(ms).setInterpolator(DECEL)
-        if (v !is ViewGroup) anim.withLayer()
+        if (v !is ViewGroup && v !is TickerText) anim.withLayer()
         anim.start()
     }
 
@@ -432,6 +433,9 @@ open class FullRedrawFrame(c: android.content.Context) : android.widget.FrameLay
     private var inFull = false
     override fun onDescendantInvalidated(child: View, target: View) {
         super.onDescendantInvalidated(child, target)
+        // 0.8.26 (B24/B27): el ticker se invalida a 60 Hz. Rehacer toda la pantalla 1920×1080
+        // en cada fotograma saturaba el hilo principal y el compositor (PiP colgado, OSD VOD congelado).
+        if (target is TickerText) return
         if (!inFull) { inFull = true; try { invalidate() } finally { inFull = false } }
     }
 }
