@@ -70,16 +70,17 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
     private fun topRounded(color: Int) = android.graphics.drawable.GradientDrawable().apply {
         setColor(color); val r = tx(16f); val b = tx(100f); cornerRadii = floatArrayOf(r, r, r, r, b, b, b, b)
     }
-    private val chTitle = Ui.text(c, title, 10f, Color.WHITE, true).apply {
-        maxLines = 1; includeFontPadding = false; setPadding(ti(20f), ti(8f), ti(20f), ti(8f)); background = topRounded(0x99000000.toInt())
+    // 0.8.25 (B20): textos más grandes que el Figma 20 px (10 sp), que en la tele no se leían; si no caben, ticker (B21)
+    private val chTitle = Ui.text(c, title, 14f, Color.WHITE, true).apply {
+        maxLines = 1; includeFontPadding = false; setPadding(ti(20f), ti(10f), ti(20f), ti(10f)); background = topRounded(0x99000000.toInt())
         gravity = Gravity.TOP or Gravity.START
     }
-    private val prog = Ui.text(c, "", 10f, Color.BLACK, true).apply {
-        maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; includeFontPadding = false
-        setPadding(ti(20f), ti(8f), ti(20f), ti(8f)); background = topRounded(Color.WHITE); gravity = Gravity.TOP or Gravity.START
+    private val prog = Ui.text(c, "", 14f, Color.BLACK, true).apply {
+        maxLines = 1; includeFontPadding = false
+        setPadding(ti(20f), ti(10f), ti(20f), ti(10f)); background = topRounded(Color.WHITE); gravity = Gravity.TOP or Gravity.START
     }
-    private val hint = Ui.text(c, "", 10f, Color.WHITE, false).apply {
-        setSingleLine(true); ellipsize = android.text.TextUtils.TruncateAt.END; includeFontPadding = false; setPadding(ti(20f), 0, ti(20f), ti(8f))
+    private val hint = Ui.text(c, "", 13f, Color.WHITE, false).apply {
+        setSingleLine(true); includeFontPadding = false; setPadding(ti(20f), 0, ti(20f), ti(10f))
         background = Ui.rounded(0x99000000.toInt(), tx(16f)); gravity = Gravity.BOTTOM or Gravity.START
     }
     /**
@@ -213,8 +214,9 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
             // borde EXTERIOR: el trazo va centrado en un rectángulo agrandado bw/2
             if (bw > 0f) {
                 stroke.strokeWidth = bw; stroke.alpha = (ba * 255).toInt()
-                r2.set(win); r2.inset(-bw / 2f, -bw / 2f)
-                cv.drawRoundRect(r2, radius + bw / 2f, radius + bw / 2f, stroke)
+                // 0.8.25 (B14): el borde va por DENTRO del rectángulo 656×376, no lo agranda
+                r2.set(win); r2.inset(bw / 2f, bw / 2f)
+                cv.drawRoundRect(r2, (radius - bw / 2f).coerceAtLeast(0f), (radius - bw / 2f).coerceAtLeast(0f), stroke)
             }
             cv.restore()
         }
@@ -289,9 +291,11 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
     fun setAudio(on: Boolean) { audio.visibility = if (on) VISIBLE else GONE }
 
     private fun target(parentW: Int, parentH: Int, k: Int): Pair<Float, Float> {
-        val m = context.dp(42); val mt = context.dp(64)
+        // 0.8.25 (B14): márgenes del prototipo, 90 px = 45 dp en las 4 esquinas (antes 42/64/56 dp: la ventana
+        // no coincidía con el Figma 656×376 a 90 px del borde).
+        val m = fi(90f)
         val x = if (k % 2 == 0) m else parentW - totalW - m
-        val y = if (k < 2) mt else parentH - totalH - context.dp(56)
+        val y = if (k < 2) m else parentH - totalH - m
         return x.toFloat() to y.toFloat() + settleDy
     }
 
@@ -332,7 +336,7 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
         animate().scaleX(0.86f).scaleY(0.86f).setStartDelay(0).setDuration(140).setInterpolator(Ui.FOSI).withEndAction(end).start()
     }
 
-    /** Modo control (flechas mueven, OK intercambia, Atrás cierra): borde blanco y los paneles desplegados. */
+    /** Modo control (flechas mueven, OK intercambia, Atrás largo cierra): borde blanco y los paneles desplegados. */
     fun setControl(on: Boolean) {
         if (controlling == on) return
         controlling = on
@@ -354,10 +358,11 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
         fun add(t: String, b: Boolean) {
             val st = sb.length; sb.append(t)
             sb.setSpan(android.text.style.TypefaceSpan(if (b) bold else reg), st, sb.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            sb.setSpan(android.text.style.AbsoluteSizeSpan(ti(if (b) 22f else 20f), false), st, sb.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            // 0.8.25 (B20): teclas 28/26 px (14/13 sp), más que los 22/20 px del Figma; si no caben, ticker
+            sb.setSpan(android.text.style.AbsoluteSizeSpan(ti(if (b) 28f else 26f), false), st, sb.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
-        // tres teclas, como el Figma (el texto mide 606 px de 656; con cuatro no cabía y salía solo «Mover |»)
-        val items = listOf("OK" to "Intercambiar", "Atrás" to "Cerrar", "OK largo" to "Tamaño")
+        // 0.8.25 (B15): solo Atrás largo cierra el PiP
+        val items = listOf("OK" to "Intercambiar", "Atrás largo" to "Cerrar", "OK largo" to "Tamaño")
         items.forEachIndexed { i, (k, a) -> add((if (i > 0) "| " else "") + "$k: ", true); add("$a ", false) }
         add("| ", true)
         return sb

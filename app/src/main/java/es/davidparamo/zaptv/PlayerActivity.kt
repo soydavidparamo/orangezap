@@ -32,8 +32,8 @@ import java.util.Locale
  * Mapa de teclas (mando Orange Infinity: flechas, OK, Atrás, Inicio, CH±, números y multimedia):
  *   directo:  OK = miniguía · OK largo = opciones · ARRIBA = banner · ABAJO/IZQ./DER. = banner con foco en sus botones
  *             PLAY/PAUSA = pausa · AVANCE/RETROCESO (y STEP) = ±10 s (mantenido ±30 s) · SKIP/NEXT/PREV = ±60 s
- *             CH+/CH- y números = cambiar canal · Atrás = cierra la capa abierta (PiP, aviso, banner); NUNCA sale
- *   PiP en modo control: flechas = esquina · OK = intercambiar · Atrás = cerrar
+ *             CH+/CH- y números = cambiar canal · Atrás = cierra la capa abierta (aviso, banner; el PiP solo con Atrás largo); NUNCA sale
+ *   PiP en modo control: flechas = esquina · OK = intercambiar · Atrás largo = cerrar (Atrás corto no cierra el PiP)
  *   Solo Inicio (HOME) sale de ZapTV.
  */
 @androidx.media3.common.util.UnstableApi
@@ -704,6 +704,8 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         // soltar) no debe llegar a nada más
         if (pipOkLong && isOk(k)) { if (!down) { pipOkLong = false; p?.let { setPipControl(true) } }; return true }
         if (p != null && p.controlling && pipControlKey(event)) return true
+        // 0.8.25 (B15): Atrás corto no cierra el PiP (tampoco fuera del modo control); solo Atrás largo
+        if ((p != null || pipBackLong) && (k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_ESCAPE) && pipBackKey(event)) return true
         if (banner.interactive) {
             banner.touch()
             when (k) {
@@ -744,10 +746,9 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         return true
     }
 
-    /** Atrás en directo: cierra la capa de arriba; sin capas no hace nada salvo un aviso discreto. Nunca finish(). */
+    /** Atrás en directo: cierra la capa de arriba (el PiP solo con Atrás largo, ver [pipBackKey]). Nunca finish(). */
     private fun backLive() {
         when {
-            pip != null -> stopPip(animated = true)
             u7d != null -> exitCatchup() // en Últimos 7 días, Atrás vuelve al directo (aunque se vea el banner o el aviso)
             seekOsd.showing && !paused -> seekOsd.out()
             banner.visibility == View.VISIBLE -> banner.hideSoft()
@@ -1781,8 +1782,35 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     }
 
     private var pipOkLong = false
+    private var pipBackLong = false
 
-    /** Modo control del PiP: flechas = esquina, OK = intercambiar, Atrás = cerrar; otra tecla sale del modo. */
+    /**
+     * 0.8.25 (B15): Atrás largo (≥ 400 ms o pulsación larga del sistema) cierra el PiP.
+     * Atrás corto: si está el modo control, sale de él; si no, no toca el PiP (el resto de capas sigue en [backLive]).
+     * @return true si el evento queda consumido (no hay que seguir con banner/inicio).
+     */
+    private fun pipBackKey(event: KeyEvent): Boolean {
+        val down = event.action == KeyEvent.ACTION_DOWN
+        if (down) {
+            if (event.repeatCount == 0) pipBackLong = false
+            else if (!pipBackLong && (event.isLongPress || event.eventTime - event.downTime >= 400)) {
+                pipBackLong = true
+                android.util.Log.i(PIP_TAG, "Atrás largo: cerrar PiP")
+                if (pip != null) stopPip(animated = true)
+            }
+            return true
+        }
+        // soltar: si fue largo, se consume (el PiP ya se cerró; no abrir inicio)
+        if (pipBackLong) { pipBackLong = false; return true }
+        if (pip?.controlling == true) {
+            setPipControl(false)
+            android.util.Log.i(PIP_TAG, "Atrás corto: sale del modo control, PiP sigue")
+            return true
+        }
+        return false // el Atrás corto sigue a banner / inicio, sin cerrar el PiP
+    }
+
+    /** Modo control del PiP: flechas = esquina, OK = intercambiar, Atrás largo = cerrar; otra tecla sale del modo. */
     private fun pipControlKey(event: KeyEvent): Boolean {
         val w = pip ?: return false
         val k = event.keyCode; val down = event.action == KeyEvent.ACTION_DOWN
@@ -1805,7 +1833,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
                 } else if (!pipOkLong) swapPip()
                 return true
             }
-            KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> { if (!down) stopPip(animated = true); return true }
+            KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> return pipBackKey(event)
             // INFO / verde: cambia la talla M <-> S
             KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_PROG_GREEN -> { if (!down) togglePipSize(); return true }
         }

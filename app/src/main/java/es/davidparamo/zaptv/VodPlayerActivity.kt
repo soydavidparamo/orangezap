@@ -26,6 +26,7 @@ import android.widget.TextView
  */
 class VodPlayerActivity : Activity(), OttPlayer.Listener {
     private val ui = Handler(Looper.getMainLooper())
+    private lateinit var root: FullRedrawFrame
     private lateinit var surface: SurfaceView
     private var player: OttPlayer? = null
     private lateinit var shift: LiveShiftView
@@ -37,6 +38,9 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
     private var fullTitle = ""
     private var paused = false
     private var ready = false
+    /** 0.8.25: el estado manda. El bloque de carga solo existe en LOADING; en PLAYING se quita del árbol. */
+    private enum class Phase { LOADING, PLAYING, ERROR }
+    private var phase = Phase.LOADING
     private var resumeAt = 0L
     private var everPlayed = false
     private var lastPos = -1L
@@ -59,14 +63,16 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
         val episode = clean(intent.getStringExtra("episode") ?: "")
         fullTitle = clean(intent.getStringExtra("title") ?: "").ifBlank { listOf(series, episode).filter { it.isNotBlank() }.joinToString(" · ") }
         val c = this
-        // 0.8.23 (foto de David: «Cargando…» y restos de la ficha encima de la película en reproducción): ventana
-        // TRANSLÚCIDA como el directo (PlayerActivity). Con la ventana opaca por defecto, el decodificador compone el plano
-        // de vídeo bajo una capa gráfica que se da por opaca y en la zona del vídeo quedaban búferes viejos (carga, cartel
-        // de la ficha). La captura de pantalla (composición por GPU) sí salía bien; la salida HDMI no.
-        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
-        window.setFormat(android.graphics.PixelFormat.RGBA_8888)
-        val root = FullRedrawFrame(c) // sin fondo: la carga (vista negra) tapa hasta el primer fotograma
+        // 0.8.25 (B13/B18, fotos de David: «Cargando…» y franja del cartel con el vídeo ya en marcha, en todos
+        // los títulos). 0.8.23 hizo la ventana TRANSLÚCIDA como el directo. En el directo no hay nada detrás; aquí
+        // debajo sigue VodActivity con la ficha y el cartel. En HDMI esa capa se veía (franja del póster) y el bloque
+        // de carga, aunque en el árbol estaba GONE, dejaba píxeles en el búfer translúcido (la captura por GPU sí
+        // salía bien). Ventana OPACA negra: el SurfaceView abre un hueco al plano de vídeo; nada de la ficha se ve.
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.BLACK))
+        window.setFormat(android.graphics.PixelFormat.OPAQUE)
+        root = FullRedrawFrame(c).apply { setBackgroundColor(android.graphics.Color.BLACK) }
         surface = SurfaceView(c)
+        surface.setZOrderOnTop(false)
         root.addView(surface, FrameLayout.LayoutParams(-1, -1))
         // carga (Figma 54-1019): barra + "Cargando…", 12 dp, título 16 sp y episodio 13 sp
         loader = LoadingBar(c)
@@ -109,6 +115,7 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
         if (resumeAt > 0) Log.i(VodActivity.TAG, "VOD $videoId: reanudar en ${Ui.clock(resumeAt)}")
         p.playVod(videoId, intent.getStringArrayListExtra("svc") ?: emptyList(), resumeAt)
         ready = false; lastPos = -1L; showLoading()
+        ui.removeCallbacks(readyWatch); ui.postDelayed(readyWatch, 8_000)
         ui.post(tick)
     }
 
@@ -140,7 +147,8 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
             val d = p.durationMs(); val pos = p.positionMs()
             if (d > 0) lastDur = d
             // 0.8.22: con túnel el aviso de primer fotograma puede no llegar; si la posición avanza, ya se está viendo
-            if (!ready && pos > 0 && lastPos >= 0 && pos > lastPos) markReady("la posición avanza")
+            if (phase == Phase.LOADING && pos > 0 && lastPos >= 0 && pos > lastPos) markReady("la posición avanza")
+            if (phase == Phase.LOADING && d > 0 && pos > 0) markReady("hay duración y posición")
             lastPos = pos
             if (d > 0 && ready) shift.bindVod(fullTitle, pos, d)
             ui.postDelayed(this, 500)
@@ -168,23 +176,41 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
 
     /** Primer fotograma (o, si el aviso no llega, la posición avanza): fuera la carga y se muestran los controles. */
     private fun markReady(why: String) {
-        if (ready) return
+        if (phase == Phase.PLAYING) return
+        phase = Phase.PLAYING
         ready = true; everPlayed = true
         center.visibility = View.GONE
         hideLoading(); showOsd()
+        ui.removeCallbacks(readyWatch)
         Log.i(VodActivity.TAG, "VOD $videoId: listo ($why)")
     }
 
+    /** Si a los 8 s no ha llegado el aviso, se entra igual cuando ya hay posición o duración. */
+    private val readyWatch = object : Runnable {
+        override fun run() {
+            if (phase != Phase.LOADING) return
+            val pl = player; val pos = pl?.positionMs() ?: 0L; val dur = pl?.durationMs() ?: 0L
+            if (pos > 0 || dur > 0) markReady("espera de 8 s (pos=${Ui.clock(pos)} dur=${Ui.clock(dur)})")
+            else { Log.w(VodActivity.TAG, "VOD $videoId: a los 8 s sigue sin imagen"); ui.postDelayed(this, 4_000) }
+        }
+    }
+
     private fun showLoading() {
+        phase = Phase.LOADING
         loading.animate().cancel(); loading.alpha = 1f; loading.visibility = View.VISIBLE; loader.start()
+        if (loading.parent == null) root.addView(loading, FrameLayout.LayoutParams(-1, -1))
         center.visibility = View.GONE
         shift.hideNow(); pill.out()
     }
 
     private fun hideLoading() {
-        // 0.8.23: fuera al instante y para siempre (solo vuelve en un reintento); sin fundido sobre el vídeo
+        // 0.8.25: se quita del árbol (GONE dejaba el último fotograma en el compositor HDMI)
         loader.stop()
-        loading.animate().cancel(); loading.alpha = 1f; loading.visibility = View.GONE
+        loading.animate().cancel()
+        (loading.parent as? android.view.ViewGroup)?.removeView(loading)
+        loading.visibility = View.GONE
+        loading.alpha = 0f
+        root.invalidate()
     }
 
     /** Controles y pastilla juntos; se van a los 4 s salvo en pausa. [icon] = icono de la pastilla (por defecto pausa/play). */
@@ -206,6 +232,7 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
         markReady("primer fotograma")
         Log.i(VodActivity.TAG, "VOD $videoId: primer fotograma, duración ${Ui.clock(player?.durationMs() ?: 0)}")
     }
+    override fun onOttPlaying() { markReady("reproduciendo") }
     override fun onOttBuffering() {}
     override fun onOttError(msg: String) {
         val m = OrangeApi(this).clean(msg.removePrefix(OttPlayer.SOURCE_PREFIX))
@@ -214,7 +241,8 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
         if (m.contains("DECODER", true) && !retried) {
             retried = true; tunnel = !tunnel
             Log.i(VodActivity.TAG, "VOD $videoId: reintento ${if (tunnel) "con" else "sin"} túnel")
-            ready = false; lastPos = -1L; showLoading()
+            ready = false; lastPos = -1L; phase = Phase.LOADING; showLoading()
+            ui.removeCallbacks(readyWatch); ui.postDelayed(readyWatch, 8_000)
             player?.dispose(); player = null
             ui.postDelayed({ if (player == null && !isFinishing) { val p = OttPlayer(this, surface, this, tunneling = tunnel); player = p; p.playVod(videoId, intent.getStringArrayListExtra("svc") ?: emptyList(), resumeAt); ui.post(tick) } }, 1500)
             return
@@ -223,8 +251,8 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
             m.contains("ticket", true) -> "Orange no ha concedido el visionado de este título (sin ticket de reproducción)."
             else -> m
         }
-        loader.stop(); loading.visibility = View.GONE
-        ready = false; ui.removeCallbacks(hideOsd); ui.removeCallbacks(pillState); shift.hideNow(); pill.out()
+        hideLoading(); phase = Phase.ERROR
+        ready = false; ui.removeCallbacks(hideOsd); ui.removeCallbacks(pillState); ui.removeCallbacks(readyWatch); shift.hideNow(); pill.out()
         center.visibility = View.VISIBLE
         center.text = "No se puede reproducir «$fullTitle»\n\n$why\n\nPulsa Atrás para volver a la ficha."
     }

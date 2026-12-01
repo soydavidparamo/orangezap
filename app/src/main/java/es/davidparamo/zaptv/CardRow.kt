@@ -188,6 +188,13 @@ class CardRow(
 
     private val focusWatcher = ViewTreeObserver.OnGlobalFocusChangeListener { _, newFocus ->
         if (ficha.inButtons && (newFocus == null || newFocus !in ficha.buttons)) ficha.leaveButtons()
+        // 0.8.25 (B12): al salir de la fila (pestaña Recientes, otra fila…) se quita la ficha; si no, deja un hueco
+        if (newFocus != null && !containsDesc(newFocus) && fichaAt >= 0) hideFicha()
+    }
+    private fun containsDesc(v: View): Boolean { var p: Any? = v; while (p is View) { if (p === this) return true; p = p.parent }; return false }
+    private fun hideFicha() {
+        (ficha.parent as? LinearLayout)?.removeView(ficha)
+        fichaAt = -1
     }
 
     init {
@@ -225,7 +232,11 @@ class CardRow(
             var i = 0
             for (k in 0 until row.childCount) {
                 val v = row.getChildAt(k)
-                if (v.right < l || v.left > r) continue
+                // 0.8.25 (B12): la ficha no se anima (no es una tarjeta). Las que quedan fuera de pantalla
+                // se dejan a alfa 1: una pasada anterior (o el foco que inserta la ficha y desplaza la fila)
+                // podía dejar una columna a alfa 0 = hueco del tamaño de una tarjeta.
+                if (v === ficha) continue
+                if (v.right < l || v.left > r) { v.animate().cancel(); v.alpha = 1f; v.translationX = 0f; continue }
                 v.animate().cancel()
                 v.alpha = 0f; v.translationX = dx
                 v.animate().alpha(1f).translationX(0f).setStartDelay(baseDelayMs + i * 25L).setDuration(160).setInterpolator(Ui.DECEL).start()

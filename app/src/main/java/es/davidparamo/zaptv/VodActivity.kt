@@ -38,6 +38,10 @@ class VodActivity : Activity() {
         const val EXTRA_SECTION = "section"
         private val SPORT = Regex("deport|sport|fútbol|futbol|tenis|motor|boxeo|nba|golf|ciclismo|atletismo|olímp|combate", RegexOption.IGNORE_CASE)
         fun sectionName(s: Char) = when (s) { 'C' -> "Cine"; 'S' -> "Series"; else -> "Deportes" }
+        /** Alto de la imagen del destacado y punto donde empiezan las filas (dp). */
+        const val HERO_IMG = 338
+        const val HERO_ROWS = 292
+        const val HERO_SCRIM = 360
     }
 
     private val ui = Handler(Looper.getMainLooper())
@@ -81,33 +85,40 @@ class VodActivity : Activity() {
     // ---------------- filas ----------------
     private fun buildBrowse() {
         val c = this
-        browse = FrameLayout(c).apply { clipChildren = false; clipToPadding = false }
+        // 0.8.25 (B11/B16/B17): las filas van DEBAJO y recortadas a su zona. Antes browse y el ScrollView tenían
+        // clipChildren=false, así que al bajar a «Acción»/«Comedia» la fila anterior («En curso», Dexter…) se pintaba
+        // encima del título y la sinopsis, y un cartel suelto asomaba por la cabecera. El destacado queda por encima
+        // (z-order) y el velo llega hasta el borde derecho (B19).
+        browse = FrameLayout(c)
         root.addView(browse, FrameLayout.LayoutParams(-1, -1))
-        // Destacado: imagen apaisada a la derecha (60 % del ancho) con velo hacia la izquierda y hacia abajo
+        rowsScroll = ScrollView(c).apply {
+            isVerticalScrollBarEnabled = false; isFocusable = false
+            clipChildren = true; clipToPadding = true
+            overScrollMode = View.OVER_SCROLL_NEVER; isSmoothScrollingEnabled = true
+        }
+        rowsCol = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false; clipToPadding = false
+            setPadding(0, c.dp(12), 0, c.dp(260)) // holgura para la escala 1,08 del foco de la primera fila
+        }
+        rowsScroll.addView(rowsCol)
+        browse.addView(rowsScroll, FrameLayout.LayoutParams(-1, -1).apply { topMargin = c.dp(HERO_ROWS) })
         heroImg = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0f }
-        browse.addView(heroImg, FrameLayout.LayoutParams(c.dp(600), c.dp(338), Gravity.TOP or Gravity.END))
-        browse.addView(View(c).apply { background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFF080A10.toInt(), 0xE6080A10.toInt(), 0x00080A10)) },
-            FrameLayout.LayoutParams(c.dp(420), c.dp(338), Gravity.TOP or Gravity.END).apply { rightMargin = c.dp(180) })
-        browse.addView(View(c).apply { background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x00080A10, 0xFF080A10.toInt())) },
-            FrameLayout.LayoutParams(-1, c.dp(140), Gravity.TOP).apply { topMargin = c.dp(200) })
+        browse.addView(heroImg, FrameLayout.LayoutParams(c.dp(600), c.dp(HERO_IMG), Gravity.TOP or Gravity.END))
+        browse.addView(HeroScrim(c), FrameLayout.LayoutParams(-1, c.dp(HERO_SCRIM), Gravity.TOP))
         val head = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
             addView(header())
             heroTitle = Ui.text(c, "", 22f, Ui.TEXT, true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.05f) }
             addView(heroTitle, LinearLayout.LayoutParams(c.dp(460), -2).apply { topMargin = c.dp(22) })
             heroMeta = Ui.text(c, "", 13f, Ui.TEXT_DIM)
-            addView(heroMeta, LinearLayout.LayoutParams(-2, -2).apply { topMargin = c.dp(6) })
+            addView(heroMeta, LinearLayout.LayoutParams(c.dp(460), -2).apply { topMargin = c.dp(6) })
             heroDesc = Ui.text(c, "", 14f, Ui.TEXT_SOFT).apply { maxLines = 4; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.15f) }
             addView(heroDesc, LinearLayout.LayoutParams(c.dp(440), -2).apply { topMargin = c.dp(10) })
         }
         browse.addView(head, FrameLayout.LayoutParams(-2, -2).apply { leftMargin = c.dp(48); topMargin = c.dp(32) })
-        // Filas: desde 300 dp; la fila enfocada sube hasta arriba de esta zona
-        rowsScroll = ScrollView(c).apply { isVerticalScrollBarEnabled = false; isFocusable = false; clipChildren = false; clipToPadding = false; overScrollMode = View.OVER_SCROLL_NEVER; isSmoothScrollingEnabled = true }
-        rowsCol = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false; setPadding(0, c.dp(4), 0, c.dp(260)) }
-        rowsScroll.addView(rowsCol)
-        browse.addView(rowsScroll, FrameLayout.LayoutParams(-1, -1).apply { topMargin = c.dp(292) })
         status = Ui.text(c, "Cargando ${sectionName(section).lowercase()}…", 15f, Ui.TEXT_DIM)
-        browse.addView(status, FrameLayout.LayoutParams(-2, -2).apply { leftMargin = c.dp(48); topMargin = c.dp(310) })
+        browse.addView(status, FrameLayout.LayoutParams(-2, -2).apply { leftMargin = c.dp(48); topMargin = c.dp(HERO_ROWS + 18) })
     }
 
     /** Cabecera como la del U7D: marca (en lugar del logo de canal), "OrangeZap" 13 sp Bold tenue y la sección 24 sp Bold. */
@@ -176,7 +187,7 @@ class VodActivity : Activity() {
         row.addView(hs, LinearLayout.LayoutParams(-1, -2))
         rowsCol.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = c.dp(14) })
         if (firstCard == null) { firstCard = strip.getChildAt(0); firstCard?.requestFocus(); setHero(items[0]) }
-        Ui.fadeIn(row, 10f, 180)
+        Ui.fadeIn(row, 0f, 180)
     }
 
     /** Cartel 2:3 enfocable: escala 1,1 y borde blanco al enfocar (como las tarjetas de canal). */
@@ -433,5 +444,32 @@ class VodActivity : Activity() {
             return true
         }
         return super.dispatchKeyEvent(event)
+    }
+}
+
+/**
+ * 0.8.25 (B19, foto de David): velo del destacado que se funde HASTA el borde derecho.
+ * Antes era una vista de 420 dp con margen derecho de 180 dp: el degradado se acababa a mitad de la imagen
+ * con un corte vertical duro. Ahora cubre todo el ancho (la imagen son los 600 dp derechos) y el alfa
+ * llega a 0 en el borde, con paradas suaves; abajo, fundido hacia las filas.
+ */
+private class HeroScrim(c: android.content.Context) : View(c) {
+    private val paint = android.graphics.Paint()
+    private val bg = 0xFF080A10.toInt()
+    private var hor: android.graphics.Shader? = null
+    private var ver: android.graphics.Shader? = null
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+        // imagen a la derecha (600/960 ≈ 0,625 del ancho a 1080p); a la izquierda, opaco (columna del título)
+        val imgStart = 1f - 600f / 960f
+        val hColors = intArrayOf(bg, bg, 0xF2080A10.toInt(), 0x99080A10.toInt(), 0x40080A10.toInt(), 0x00080A10)
+        val hPos = floatArrayOf(0f, imgStart, imgStart + 0.12f, 0.70f, 0.88f, 1f)
+        hor = android.graphics.LinearGradient(0f, 0f, w.toFloat(), 0f, hColors, hPos, android.graphics.Shader.TileMode.CLAMP)
+        val vColors = intArrayOf(0x00080A10, 0x00080A10, 0xE6080A10.toInt(), bg)
+        val vPos = floatArrayOf(0f, 0.55f, 0.82f, 1f)
+        ver = android.graphics.LinearGradient(0f, 0f, 0f, h.toFloat(), vColors, vPos, android.graphics.Shader.TileMode.CLAMP)
+    }
+    override fun onDraw(cv: android.graphics.Canvas) {
+        paint.shader = hor; cv.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+        paint.shader = ver; cv.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
     }
 }

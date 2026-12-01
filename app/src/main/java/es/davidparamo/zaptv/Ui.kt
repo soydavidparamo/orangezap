@@ -64,7 +64,7 @@ object Ui {
         }
 
     fun text(c: Context, s: String, sp: Float, color: Int = TEXT, bold: Boolean = false) =
-        TextView(c).apply {
+        TickerText(c).apply {
             text = s
             textSize = sp
             setTextColor(color)

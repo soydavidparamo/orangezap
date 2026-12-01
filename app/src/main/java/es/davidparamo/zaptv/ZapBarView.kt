@@ -174,7 +174,7 @@ class ZapBarView(
                 rowHost.addView(row, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
                 rows += key to row
                 row.refreshFicha()
-                if (animate) { Ui.fadeIn(row, 6f, 160); row.animateCards(0) }
+                if (animate) Ui.fadeIn(row, 6f, 160) // las tarjetas se animan una sola vez en show(), tras colocar el foco
             }
             if (animate && chs.isEmpty()) Ui.fadeIn(emptyText, 6f, 160)
         }
