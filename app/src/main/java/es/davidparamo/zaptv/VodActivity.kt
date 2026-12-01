@@ -81,7 +81,7 @@ class VodActivity : Activity() {
     // ---------------- filas ----------------
     private fun buildBrowse() {
         val c = this
-        browse = FrameLayout(c)
+        browse = FrameLayout(c).apply { clipChildren = false; clipToPadding = false }
         root.addView(browse, FrameLayout.LayoutParams(-1, -1))
         // Destacado: imagen apaisada a la derecha (60 % del ancho) con velo hacia la izquierda y hacia abajo
         heroImg = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0f }
@@ -245,7 +245,9 @@ class VodActivity : Activity() {
         val c = this
         closeDetail()
         Log.i(TAG, "ficha ${item.kind} ${item.id} «${item.title}»")
-        val d = FrameLayout(c).apply { setBackgroundColor(0xFF080A10.toInt()); isClickable = true }
+        // 0.8.23 (foto de David, «Temporada 1» cortada): sin recorte; la fila de botones va 6 dp a la izquierda de la columna
+        // (margen negativo) y la escala del foco se salía de la columna, que la ficha recortaba a sus límites
+        val d = FrameLayout(c).apply { setBackgroundColor(0xFF080A10.toInt()); isClickable = true; clipChildren = false; clipToPadding = false }
         // imagen 16:9 como el detalle del U7D (400×225 dp, radio 12, fondo blanco 13 % mientras carga)
         val imgBox = FrameLayout(c).apply { background = Ui.rounded(0x22FFFFFF, c.dpf(12f)) }
         val img = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0f }

@@ -168,7 +168,9 @@ class CardRow(
 ) : FrameLayout(c) {
     private val m = CardMetrics.of(c)
     private val row = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false; clipToPadding = false }
-    val scroll = ManualScrollView(c, safeLeftPx, c.dp(12))
+    // 0.8.23 (foto de David, tarjeta «2 · La 2» cortada con una línea a la izquierda): el recorte iba 12 dp antes del margen
+    // y el hueco entre tarjetas es de 10 dp: asomaban 2 dp de la tarjeta anterior. 8 dp bastan para la escala 1,12 del foco.
+    val scroll = ManualScrollView(c, safeLeftPx, c.dp(8))
     private val ficha = FocusFicha(c, actions, onFavChanged)
     val cards = ArrayList<ChannelCard>()
     private val labels = ArrayList<View>()
@@ -275,7 +277,9 @@ class CardRow(
         val viewL = sx; val viewR = sx + w - safeLeftPx
         val target = when {
             left < viewL -> left
-            right > viewR -> right - (w - safeLeftPx)
+            // 0.8.23: hacia la derecha, se ajusta a tarjetas enteras: la primera visible empieza justo en el margen (antes
+            // quedaba media tarjeta cortada por el recorte, con el logo y el nombre partidos)
+            right > viewR -> { val t = right - (w - safeLeftPx); val st = m.step; ((t + st - 1) / st) * st }
             else -> return
         }.coerceAtLeast(0)
         scroller.cancel()

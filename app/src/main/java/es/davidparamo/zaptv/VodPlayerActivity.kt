@@ -47,6 +47,7 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
      */
     private var tunnel = false
     private var retried = false
+    private var gone = false // el título ya no existe en el catálogo: no volver a guardarlo en «En curso»
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -58,7 +59,13 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
         val episode = clean(intent.getStringExtra("episode") ?: "")
         fullTitle = clean(intent.getStringExtra("title") ?: "").ifBlank { listOf(series, episode).filter { it.isNotBlank() }.joinToString(" · ") }
         val c = this
-        val root = FullRedrawFrame(c).apply { setBackgroundColor(0xFF000000.toInt()) }
+        // 0.8.23 (foto de David: «Cargando…» y restos de la ficha encima de la película en reproducción): ventana
+        // TRANSLÚCIDA como el directo (PlayerActivity). Con la ventana opaca por defecto, el decodificador compone el plano
+        // de vídeo bajo una capa gráfica que se da por opaca y en la zona del vídeo quedaban búferes viejos (carga, cartel
+        // de la ficha). La captura de pantalla (composición por GPU) sí salía bien; la salida HDMI no.
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+        window.setFormat(android.graphics.PixelFormat.RGBA_8888)
+        val root = FullRedrawFrame(c) // sin fondo: la carga (vista negra) tapa hasta el primer fotograma
         surface = SurfaceView(c)
         root.addView(surface, FrameLayout.LayoutParams(-1, -1))
         // carga (Figma 54-1019): barra + "Cargando…", 12 dp, título 16 sp y episodio 13 sp
@@ -142,7 +149,7 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
 
     /** 0.8.22: fila «En curso» (VodResume): película a medias o último episodio de la serie. */
     private fun saveProgress(pos: Long, dur: Long) {
-        if (!everPlayed || dur <= 0) return
+        if (gone || !everPlayed || dur <= 0) return
         val i = intent
         val key = i.getStringExtra("key") ?: "M:$videoId"
         VodResume.update(this, VodResume.Entry(key, i.getStringExtra("sec")?.firstOrNull() ?: 'C', videoId, fullTitle,
@@ -203,6 +210,7 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
     override fun onOttError(msg: String) {
         val m = OrangeApi(this).clean(msg.removePrefix(OttPlayer.SOURCE_PREFIX))
         Log.w(VodActivity.TAG, "VOD $videoId: error de reproducción: $m")
+        if (m.contains("not available", true) || m.contains("no disponible", true)) { gone = true; VodResume.remove(this, videoId) }
         if (m.contains("DECODER", true) && !retried) {
             retried = true; tunnel = !tunnel
             Log.i(VodActivity.TAG, "VOD $videoId: reintento ${if (tunnel) "con" else "sin"} túnel")

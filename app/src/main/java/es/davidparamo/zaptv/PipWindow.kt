@@ -44,6 +44,13 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
     /** px del Figma (1920×1080) → px del aparato, con la escala de la talla. */
     private fun fx(px: Float): Float = px * context.resources.displayMetrics.density / 2f * sc
     private fun fi(px: Float): Int = (fx(px) + 0.5f).toInt()
+    /**
+     * 0.8.23 (David: «no se lee»): textos y franjas de canal/programa/teclas SIN escalar en ninguna talla: tamaños del
+     * Figma (Inter Bold 20 px = 10 sp; teclas 22/20 px) y sus rellenos/desplazamientos respecto al borde de la ventana.
+     * Solo la ventana (vídeo, relleno, borde, radio, sombra, audio) cambia con la talla.
+     */
+    private fun tx(px: Float): Float = px * context.resources.displayMetrics.density / 2f
+    private fun ti(px: Float): Int = (tx(px) + 0.5f).toInt()
     /** Relleno de la ventana hasta el vídeo: 8 px = 4 dp. */
     private val bezel = fi(8f)
     private val bezelColor = 0xFF14161B.toInt()
@@ -58,23 +65,52 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
         val ap = fi(10f); setPadding(ap, ap, ap, ap); background = Ui.rounded(0x99000000.toInt(), Ui.PILL); visibility = GONE
     }
     // paneles detrás de la ventana (cada caja recorta en el borde de la ventana: nunca se pintan sobre el vídeo)
-    private val panelH = fi(267f)
-    private val chTitle = Ui.text(c, title, 10f * sc, Color.WHITE, true).apply {
-        maxLines = 1; includeFontPadding = false; setPadding(fi(20f), fi(8f), fi(20f), fi(8f)); setBackgroundColor(0x99000000.toInt())
+    private val panelH = ti(267f)
+    /** Paneles de canal y programa: esquinas superiores 16 px (las inferiores, 100 px, quedan tapadas por la ventana). */
+    private fun topRounded(color: Int) = android.graphics.drawable.GradientDrawable().apply {
+        setColor(color); val r = tx(16f); val b = tx(100f); cornerRadii = floatArrayOf(r, r, r, r, b, b, b, b)
+    }
+    private val chTitle = Ui.text(c, title, 10f, Color.WHITE, true).apply {
+        maxLines = 1; includeFontPadding = false; setPadding(ti(20f), ti(8f), ti(20f), ti(8f)); background = topRounded(0x99000000.toInt())
         gravity = Gravity.TOP or Gravity.START
     }
-    private val prog = Ui.text(c, "", 10f * sc, Color.BLACK, true).apply {
+    private val prog = Ui.text(c, "", 10f, Color.BLACK, true).apply {
         maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; includeFontPadding = false
-        setPadding(fi(20f), fi(8f), fi(20f), fi(8f)); setBackgroundColor(Color.WHITE); gravity = Gravity.TOP or Gravity.START
+        setPadding(ti(20f), ti(8f), ti(20f), ti(8f)); background = topRounded(Color.WHITE); gravity = Gravity.TOP or Gravity.START
     }
-    private val hint = Ui.text(c, "", 10f * sc, Color.WHITE, false).apply {
-        maxLines = 1; includeFontPadding = false; setPadding(fi(20f), 0, fi(20f), fi(8f))
-        background = Ui.rounded(0x99000000.toInt(), fx(16f)); gravity = Gravity.BOTTOM or Gravity.START
+    private val hint = Ui.text(c, "", 10f, Color.WHITE, false).apply {
+        setSingleLine(true); ellipsize = android.text.TextUtils.TruncateAt.END; includeFontPadding = false; setPadding(ti(20f), 0, ti(20f), ti(8f))
+        background = Ui.rounded(0x99000000.toInt(), tx(16f)); gravity = Gravity.BOTTOM or Gravity.START
     }
-    private val above = FrameLayout(c)
-    private val below = FrameLayout(c)
+    /**
+     * 0.8.23 (fallo en la tele, foto de David): las cajas recortan ELLAS MISMAS a sus límites. clipChildren=true de una
+     * caja solo recorta a cada hijo a SUS propios límites; el recorte de la caja depende del padre, y PipWindow tiene
+     * clipChildren=false: los paneles (267 px de alto) se pintaban dentro de la ventana, encima del vídeo.
+     */
+    /**
+     * Caja que recorta a sus límites y además fuera del rectángulo redondeado de la ventana ([winTop] = borde superior
+     * de la ventana en coordenadas de la caja): los paneles asoman también por las esquinas redondeadas de la ventana,
+     * como en el Figma, pero nunca se pintan dentro de ella (ni encima del vídeo).
+     */
+    private inner class ClipBox(c: Context, private val winTopOf: (Int) -> Float) : FrameLayout(c) {
+        private val path = android.graphics.Path(); private val rr = RectF()
+        var radius = 0f
+            set(v) { field = v; invalidate() }
+        override fun dispatchDraw(canvas: Canvas) {
+            canvas.save(); canvas.clipRect(0, 0, width, height)
+            val t = winTopOf(height)
+            rr.set(0f, t, width.toFloat(), t + winH); path.reset(); path.addRoundRect(rr, radius, radius, android.graphics.Path.Direction.CW)
+            canvas.clipOutPath(path)
+            super.dispatchDraw(canvas); canvas.restore()
+        }
+    }
+    /** Lo que entra la caja dentro de la ventana (para ver los paneles en sus esquinas): radio máximo, 28 px. */
+    private val overlap = fi(28f)
+    // «above» acaba [overlap] px dentro de la ventana; «below» empieza [overlap] px antes de su borde inferior
+    private val above = ClipBox(c) { h -> (h - overlap).toFloat() }
+    private val below = ClipBox(c) { _ -> (overlap - winH).toFloat() }
     /** Velo opaco con "Cargando…" mientras no hay primer fotograma (nunca una ventana negra vacía). */
-    private val veil = Ui.text(c, "Cargando…", 11f * sc, 0xB3FFFFFF.toInt(), true).apply {
+    private val veil = Ui.text(c, "Cargando…", 11f, 0xB3FFFFFF.toInt(), true).apply {
         gravity = Gravity.CENTER; background = Ui.rounded(0xFF101218.toInt(), fx(20f))
     }
     var corner = 1; private set   // 0 arriba-izq. · 1 arriba-der. · 2 abajo-izq. · 3 abajo-der.
@@ -111,9 +147,9 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
         // paneles por DEBAJO de la ventana (orden del Figma: canal, teclas, programa, ventana)
         above.addView(chTitle, LayoutParams(winW, panelH))
         above.addView(prog, LayoutParams(winW, panelH))
-        addView(above, LayoutParams(winW, fi(ABOVE_H)).apply { leftMargin = inset; topMargin = inset - fi(ABOVE_H) })
+        addView(above, LayoutParams(winW, ti(ABOVE_H) + overlap).apply { leftMargin = inset; topMargin = inset - ti(ABOVE_H) })
         below.addView(hint, LayoutParams(winW, panelH))
-        addView(below, LayoutParams(winW, fi(BELOW_H)).apply { leftMargin = inset; topMargin = inset + winH })
+        addView(below, LayoutParams(winW, ti(BELOW_H) + overlap).apply { leftMargin = inset; topMargin = inset + winH - overlap })
         // marco (sombra + relleno + borde): ocupa la vista más 6 dp por lado para que quepa la sombra
         val sh = c.dp(6)
         addView(frame, LayoutParams(totalW + 2 * sh, totalH + 2 * sh).apply { setMargins(-sh, -sh, -sh, -sh) })
@@ -142,7 +178,11 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
      */
     private inner class WindowFrame(c: Context) : View(c) {
         var f = 1f
-            set(v) { field = v; invalidate() }
+            set(v) {
+                field = v; invalidate()
+                // las cajas de los paneles siguen el radio de la ventana (24 → 28 px)
+                val r = fx(24f + 4f * v.coerceIn(-0.3f, 1.3f)); above.radius = r; below.radius = r
+            }
         private val sh = c.dpf(6f) // margen extra de la vista del marco (layout), no del diseño
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bezelColor }
         private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.WHITE }
@@ -199,12 +239,13 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
 
     private fun stage(s: Int, anim: Boolean) {
         stage = s; stageAt = android.os.SystemClock.uptimeMillis()
-        val aboveH = fi(ABOVE_H).toFloat()
+        val aboveH = ti(ABOVE_H).toFloat()
         val wy = fx(WIN_Y[s])
         // posición relativa a la ventana; «above» acaba en el borde superior, «below» empieza en el inferior
-        val tTitle = aboveH + fx(TITLE_Y[s])
-        val tProg = aboveH + fx(PROG_Y[s])
-        val tHint = fx(HINT_Y[s]) - winH
+        val tTitle = aboveH + tx(TITLE_Y[s])
+        val tProg = aboveH + tx(PROG_Y[s])
+        // teclas: respecto al borde INFERIOR de la ventana (376 px de alto en el Figma)
+        val tHint = tx(HINT_Y[s] - 376f) + overlap
         // 6.1A/6.1B: borde blanco 6 px; 6.2: 2 px al 35 % (y blanco si se controla el PiP pasada la entrada)
         val focus = if (s <= 1 || (s == 2 && controlling && introDone)) 1f else 0f
         listOf(chTitle, prog, hint).forEach { it.animate().cancel() }
@@ -313,9 +354,10 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
         fun add(t: String, b: Boolean) {
             val st = sb.length; sb.append(t)
             sb.setSpan(android.text.style.TypefaceSpan(if (b) bold else reg), st, sb.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            sb.setSpan(android.text.style.AbsoluteSizeSpan(fi(if (b) 22f else 20f), false), st, sb.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.setSpan(android.text.style.AbsoluteSizeSpan(ti(if (b) 22f else 20f), false), st, sb.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
-        val items = listOf("OK" to "Intercambiar", "Atrás" to "Cerrar", "OK largo" to "Tamaño", "Flechas" to "Mover")
+        // tres teclas, como el Figma (el texto mide 606 px de 656; con cuatro no cabía y salía solo «Mover |»)
+        val items = listOf("OK" to "Intercambiar", "Atrás" to "Cerrar", "OK largo" to "Tamaño")
         items.forEachIndexed { i, (k, a) -> add((if (i > 0) "| " else "") + "$k: ", true); add("$a ", false) }
         add("| ", true)
         return sb

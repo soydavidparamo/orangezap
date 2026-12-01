@@ -52,6 +52,9 @@ object VodResume {
         save(c, list.take(MAX))
     }
 
+    /** Quita el vídeo de «En curso» (0.8.23: el título ya no está en el catálogo y «En curso» llevaba a un error). */
+    fun remove(c: Context, videoId: String) { save(c, all(c).filter { it.videoId != videoId }) }
+
     private fun save(c: Context, list: List<Entry>) {
         val arr = JSONArray()
         for (e in list) arr.put(JSONObject().apply {
