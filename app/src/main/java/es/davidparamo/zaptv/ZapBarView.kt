@@ -103,12 +103,13 @@ class ZapBarView(
         list += Tab('F', "Favoritos", R.drawable.ic_star_outline, { ChannelStore.favorites(c) }, null)
         // 0.8.18: Cine/Series/Deportes abren el catálogo bajo demanda (ya no filtran canales por número)
         onVod?.let { v ->
-            list += Tab('C', "Cine", R.drawable.ic_play, null) { v('C') }
-            list += Tab('S', "Series", R.drawable.ic_list, null) { v('S') }
-            list += Tab('D', "Deportes", R.drawable.ic_live, null) { v('D') }
+            // 0.8.23: iconos Material Symbols Rounded del Figma 49:402 (app/ic_movie, app/ic_tv_gen, app/ic_sports_soccer)
+            list += Tab('C', "Cine", R.drawable.ic_movie, null) { v('C') }
+            list += Tab('S', "Series", R.drawable.ic_tv_gen, null) { v('S') }
+            list += Tab('D', "Deportes", R.drawable.ic_sports_soccer, null) { v('D') }
         }
-        // Guía fuera de las pestañas (no está en el Figma 5-122) salvo donde no hay catálogo bajo demanda
-        if (onVod == null) onGuide?.let { g -> list += Tab('G', "Guía", R.drawable.ic_guide, null) { g() } }
+        // 0.8.23: Guía siempre, entre Deportes y Ajustes (Figma 49:402, «Pestaña Guía» 50:818)
+        onGuide?.let { g -> list += Tab('G', "Guía", R.drawable.ic_guide, null) { g() } }
         onSettings?.let { s -> list += Tab('A', "Ajustes", R.drawable.ic_settings, null) { s() } }
         onOrange?.let { o -> list += Tab('O', "Abrir Orange TV", R.drawable.ic_tv, null) { o() } }
         tabs = list
@@ -116,7 +117,12 @@ class ZapBarView(
         // Fila de pestañas (pastillas 100 px de radio): holgura de 8 dp para la escala del foco, sin recortes
         val tabRow = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false; clipToPadding = false; setPadding(c.dp(8), c.dp(8), c.dp(8), c.dp(8)) }
         for (t in tabs) {
-            val p = Ui.Pill(c, t.label, t.icon, large = true)
+            // 0.8.23: tamaño del Figma 49:402 (px/2): alto 66 px = 33 dp, relleno 40/16 px = 20/8 dp, icono 32 px = 16 dp,
+            // hueco icono-texto 4 px = 2 dp (8 px = 4 dp en Recientes), texto Inter Bold 28 px = 14 sp, 8 px = 4 dp entre pestañas
+            val p = Ui.Pill(c, t.label, t.icon, iconSizeDp = 16).apply {
+                minHeight = c.dp(33); minimumHeight = c.dp(33); setPadding(c.dp(20), c.dp(8), c.dp(20), c.dp(8))
+                compoundDrawablePadding = c.dp(if (t.key == 'R') 4 else 2)
+            }
             val prev = p.onFocusChangeListener
             p.setOnFocusChangeListener { v, f ->
                 prev?.onFocusChange(v, f)

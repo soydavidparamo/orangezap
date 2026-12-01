@@ -174,7 +174,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
         // RGBA_8888 explícito (con alfa: la ventana sigue siendo translúcida sobre el plano de vídeo) y degradados con tramado
         window.setFormat(android.graphics.PixelFormat.RGBA_8888)
-        root = FrameLayout(this).apply { clipChildren = false }
+        root = FullRedrawFrame(this).apply { clipChildren = false }
         tv = TvView(this)
         root.addView(tv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         capture = intent.getBooleanExtra("capture", false) // diagnóstico: superficies no seguras para poder hacer screencap
@@ -1697,10 +1697,13 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             else android.view.SurfaceView(this).apply { setSecure(!capture); setZOrderMediaOverlay(true) }
         Log.i(PIP_TAG, "salida del PiP: ${if (texture) "TextureView (GPU)" else "SurfaceView (ventana de vídeo)"}")
         val small = Prefs.pipSmall(this)
-        val w = PipWindow(this, sv, pipTitle(ch), small)
+        val w = PipWindow(this, sv, ch.name, small) // 0.8.23: Figma 54:1033 muestra solo el nombre («Antena 3 HD»)
         root.addView(w, root.indexOfChild(curtain), FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START))
         pip = w; pipChannel = ch; pipReady = false; audioOnPip = false
         w.place(Prefs.pipCorner(this), animate = false)
+        // 0.8.23: programa en emisión bajo el nombre del canal (Figma 54:1033); sin EPG queda vacío
+        val nowMs = System.currentTimeMillis()
+        EpgStore.programs(this, ch.id).firstOrNull { it.startMs <= nowMs && nowMs < it.endMs }?.let { w.setProgram(it.title) }
         w.enter()
         w.setLoading(true)
         val player = OttPlayer(this, sv, object : OttPlayer.Listener {
@@ -1792,12 +1795,13 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
                 }
                 return true
             }
-            // 0.8.22: el mando Orange no tiene INFO ni colores: OK largo (≥ 0,6 s, tecla repetida) cambia la talla M <-> S;
+            // 0.8.22: el mando Orange no tiene INFO ni colores: OK largo cambia la talla M <-> S (0.8.23: pulsación larga del
+            // sistema o ≥ 0,4 s; con 0,6 s la pulsación larga de 400 ms no llegaba e intercambiaba);
             // OK corto intercambia como siempre
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
                 if (down) {
                     if (event.repeatCount == 0) pipOkLong = false
-                    else if (!pipOkLong && event.eventTime - event.downTime >= 600) { pipOkLong = true; Log.i(PIP_TAG, "OK largo: talla"); togglePipSize() }
+                    else if (!pipOkLong && (event.isLongPress || event.eventTime - event.downTime >= 400)) { pipOkLong = true; Log.i(PIP_TAG, "OK largo: talla"); togglePipSize() }
                 } else if (!pipOkLong) swapPip()
                 return true
             }

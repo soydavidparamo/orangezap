@@ -58,7 +58,7 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
         val episode = clean(intent.getStringExtra("episode") ?: "")
         fullTitle = clean(intent.getStringExtra("title") ?: "").ifBlank { listOf(series, episode).filter { it.isNotBlank() }.joinToString(" · ") }
         val c = this
-        val root = FrameLayout(c).apply { setBackgroundColor(0xFF000000.toInt()) }
+        val root = FullRedrawFrame(c).apply { setBackgroundColor(0xFF000000.toInt()) }
         surface = SurfaceView(c)
         root.addView(surface, FrameLayout.LayoutParams(-1, -1))
         // carga (Figma 54-1019): barra + "Cargando…", 12 dp, título 16 sp y episodio 13 sp
@@ -98,9 +98,22 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
         val p = OttPlayer(this, surface, this, tunneling = tunnel)
         player = p
         Log.i(VodActivity.TAG, "reproducir VOD $videoId «$fullTitle»")
-        p.playVod(videoId, intent.getStringArrayListExtra("svc") ?: emptyList())
+        // 0.8.23: arranca ya en la posición guardada (antes: primer fotograma en 00:00 y luego salto = parpadeo)
+        if (resumeAt > 0) Log.i(VodActivity.TAG, "VOD $videoId: reanudar en ${Ui.clock(resumeAt)}")
+        p.playVod(videoId, intent.getStringArrayListExtra("svc") ?: emptyList(), resumeAt)
         ready = false; lastPos = -1L; showLoading()
         ui.post(tick)
+    }
+
+    /**
+     * 0.8.23: el progreso se guarda ya en onPause. Al volver con Atrás, la pantalla de Cine/Series se reanuda (y rehace
+     * «En curso») ANTES del onStop de este reproductor; guardando solo en onStop, la fila no salía hasta reentrar.
+     */
+    override fun onPause() {
+        if (ready) player?.positionMs()?.let { resumeAt = it }
+        player?.durationMs()?.takeIf { it > 0 }?.let { lastDur = it }
+        saveProgress(resumeAt, lastDur)
+        super.onPause()
     }
 
     override fun onStop() {
@@ -150,7 +163,6 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
     private fun markReady(why: String) {
         if (ready) return
         ready = true; everPlayed = true
-        if (resumeAt > 0) { Log.i(VodActivity.TAG, "VOD $videoId: reanudar en ${Ui.clock(resumeAt)}"); player?.seekTo(resumeAt); resumeAt = 0 }
         center.visibility = View.GONE
         hideLoading(); showOsd()
         Log.i(VodActivity.TAG, "VOD $videoId: listo ($why)")
@@ -163,9 +175,9 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
     }
 
     private fun hideLoading() {
+        // 0.8.23: fuera al instante y para siempre (solo vuelve en un reintento); sin fundido sobre el vídeo
         loader.stop()
-        loading.animate().cancel()
-        loading.animate().alpha(0f).setStartDelay(0).setDuration(180).setInterpolator(Ui.FOSI).withEndAction { loading.visibility = View.GONE }.start()
+        loading.animate().cancel(); loading.alpha = 1f; loading.visibility = View.GONE
     }
 
     /** Controles y pastilla juntos; se van a los 4 s salvo en pausa. [icon] = icono de la pastilla (por defecto pausa/play). */
@@ -196,7 +208,7 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
             Log.i(VodActivity.TAG, "VOD $videoId: reintento ${if (tunnel) "con" else "sin"} túnel")
             ready = false; lastPos = -1L; showLoading()
             player?.dispose(); player = null
-            ui.postDelayed({ if (player == null && !isFinishing) { val p = OttPlayer(this, surface, this, tunneling = tunnel); player = p; p.playVod(videoId, intent.getStringArrayListExtra("svc") ?: emptyList()); ui.post(tick) } }, 1500)
+            ui.postDelayed({ if (player == null && !isFinishing) { val p = OttPlayer(this, surface, this, tunneling = tunnel); player = p; p.playVod(videoId, intent.getStringArrayListExtra("svc") ?: emptyList(), resumeAt); ui.post(tick) } }, 1500)
             return
         }
         val why = when {

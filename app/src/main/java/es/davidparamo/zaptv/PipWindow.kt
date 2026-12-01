@@ -1,92 +1,133 @@
 package es.davidparamo.zaptv
 
+import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.LayerDrawable
+import android.graphics.Paint
+import android.graphics.RectF
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
-import android.widget.LinearLayout
 
 /**
- * Ventana PiP (imagen en imagen): marco con borde y sombra, 320×180 dp de vídeo, en una de las 4 esquinas.
+ * Ventana PiP (imagen en imagen), 320×180 dp de vídeo, en una de las 4 esquinas.
  * El vídeo es un TvView (IPTV) o un SurfaceView seguro (OTT) con setZOrderMediaOverlay(true): queda encima del vídeo
- * principal y debajo de la interfaz. El marco NO tiene relleno sobre el vídeo (solo trazos exteriores) para no tapar
- * el plano de vídeo; la "sombra" son anillos semitransparentes alrededor (una sombra por elevación se pintaría
- * también encima del vídeo, que es transparente para la ventana).
- * Animaciones: entrada escala 0,88→1 + marco en fundido (180 ms, desaceleración); cambio de esquina deslizando
- * translationX/Y (180 ms, FOSI). Con API 29+ la superficie sigue a la traslación/escala de la vista.
- * 0.8.22 (fallo del PiP al desplazarlo): con SurfaceView (ventana de vídeo de hardware, PiP con DRM) NO se anima: ni
- * deslizamiento ni escalas (entrada, salida, modo control). Cada fotograma de una animación movía/escalaba la capa de
- * vídeo seguro y el compositor la recolocaba a mitad (vídeo que se queda atrás, negro o error del decodificador).
- * El cambio de esquina es un salto directo. Con TextureView (lo pinta la GPU) se mantiene la animación. Además, el
- * modo control ya no relanza la escala con cada flecha (solo al entrar o salir del modo).
+ * principal y debajo de la interfaz. Nada de la interfaz se pinta sobre el rectángulo del vídeo (solo sus esquinas).
+ * 0.8.22: con SurfaceView (ventana de vídeo de hardware, PiP con DRM) la ventana NO se anima (ni desliza ni escala): el
+ * compositor recolocaba la capa de vídeo seguro a mitad de animación. Los saltos de posición son directos.
+ *
+ * 0.8.23: aspecto y animación EXACTOS del prototipo de David (Figma y0Ke8OA8ASO40F2dMqZZQ7, página 49:374, flujo desde
+ * 140:1299). Diseño a 1920×1080 px = 960×540 dp (1 dp = 2 px):
+ *  · Ventana 656×376 px (328×188 dp): relleno #14161B, 8 px (4 dp) hasta el vídeo 640×360 (radio 20 px = 10 dp),
+ *    sombra paralela 0/0, desenfoque 12 px, extensión 4 px, negro 31 %. Borde EXTERIOR:
+ *      enfocado / cargando (6.1A, 6.1B): 6 px (3 dp) blanco 100 %, radio 28 px (14 dp);
+ *      sobre el directo (6.2A, 6.2B): 2 px (1 dp) blanco 35 %, radio 24 px (12 dp).
+ *  · Velo «Cargando…» #101218, Inter Bold 22 px (11 sp) blanco 70 %. Audio: círculo 52 px negro 60 %, icono 32 px,
+ *    a 24 px del borde superior y derecho.
+ *  · Detrás de la ventana, tres paneles de 656×267 px (328×133,5 dp) que asoman por arriba y por abajo:
+ *      «Nombre del canal» negro 60 %, Inter Bold 20 px (10 sp) blanco, relleno 20/8 px;
+ *      «Nombre del programa» blanco 100 %, Inter Bold 20 px negro, relleno 20/8 px (encima del anterior);
+ *      teclas: negro 60 %, radio 16 px, texto blanco 20 px abajo (y = 232 px), relleno 20 px.
+ *  · Prototipo: 6.1A →(0,8 s)→ 6.1B →(2,4 s)→ 6.2A →(2 s)→ 6.2B, todo Smart Animate «Ease in and out back» 500 ms.
+ *    En la app 6.1A/6.1B es «cargando» y el paso a 6.2A llega con la primera imagen (velo fuera); 6.2B, 2 s después.
  */
 class PipWindow(c: Context, val content: View, title: String, val small: Boolean = false) : FrameLayout(c) {
-    /** Talla M 320×180 dp (la de siempre) o S 224×126 dp. */
+    /** Talla M 320×180 dp (la de siempre, la del Figma) o S 224×126 dp. */
     val wPx = c.dp(if (small) 224 else 320); val hPx = c.dp(if (small) 126 else 180)
-    /** Bisel OPACO alrededor del vídeo (0.8.8): el marco ya no es solo un trazo fino sobre el vídeo principal. */
-    private val bezel = c.dp(4)
+    /**
+     * 0.8.23: el Figma solo dibuja la talla M (320×180 dp). La S (224×126 dp) es la misma especificación escalada ×0,7
+     * (224/320): ventana, relleno, bordes, radios, sombra, paneles, desplazamientos y textos. Misma animación y tiempos.
+     */
+    private val sc = if (small) 224f / 320f else 1f
+    /** px del Figma (1920×1080) → px del aparato, con la escala de la talla. */
+    private fun fx(px: Float): Float = px * context.resources.displayMetrics.density / 2f * sc
+    private fun fi(px: Float): Int = (fx(px) + 0.5f).toInt()
+    /** Relleno de la ventana hasta el vídeo: 8 px = 4 dp. */
+    private val bezel = fi(8f)
     private val bezelColor = 0xFF14161B.toInt()
-    private val inset = c.dp(6)
-    /** Del borde de la ventana al vídeo: sombra (inset) + bisel opaco. */
+    /** Margen de la vista hasta el borde de la ventana (cabe el borde exterior de 3 dp + la sombra). */
+    private val inset = fi(12f)
     private val pad = inset + bezel
-    private val frame = View(c)
-    private val label = Ui.text(c, title, 11f, Color.WHITE, true).apply {
-        setPadding(c.dp(10), c.dp(4), c.dp(10), c.dp(4)); background = Ui.rounded(0x99000000.toInt(), Ui.PILL)
-    }
+    private val winW = wPx + 2 * bezel; private val winH = hPx + 2 * bezel
+    private val totalW = wPx + 2 * pad; private val totalH = hPx + 2 * pad
+    private val frame = WindowFrame(c)
     private val audio = ImageView(c).apply {
         setImageDrawable(c.getDrawable(R.drawable.ic_volume)?.mutate()?.apply { setTint(Color.WHITE) })
-        setPadding(c.dp(5), c.dp(5), c.dp(5), c.dp(5)); background = Ui.rounded(0x99000000.toInt(), Ui.PILL); visibility = GONE
+        val ap = fi(10f); setPadding(ap, ap, ap, ap); background = Ui.rounded(0x99000000.toInt(), Ui.PILL); visibility = GONE
     }
-    private val hint = Ui.text(c, "", 11f, Color.WHITE, true).apply {
-        setPadding(c.dp(12), c.dp(6), c.dp(12), c.dp(6)); background = Ui.rounded(0xCC000000.toInt(), Ui.PILL); visibility = GONE
+    // paneles detrás de la ventana (cada caja recorta en el borde de la ventana: nunca se pintan sobre el vídeo)
+    private val panelH = fi(267f)
+    private val chTitle = Ui.text(c, title, 10f * sc, Color.WHITE, true).apply {
+        maxLines = 1; includeFontPadding = false; setPadding(fi(20f), fi(8f), fi(20f), fi(8f)); setBackgroundColor(0x99000000.toInt())
+        gravity = Gravity.TOP or Gravity.START
     }
-    /** Radio exterior del borde; el vídeo y el velo usan el interior (exterior − grosor del borde). */
-    private val rOut = c.dpf(14f)
-    private fun borderPx(focused: Boolean) = context.dp(if (focused) 3 else 1)
-    private fun innerRadius(focused: Boolean) = rOut - borderPx(focused)
+    private val prog = Ui.text(c, "", 10f * sc, Color.BLACK, true).apply {
+        maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; includeFontPadding = false
+        setPadding(fi(20f), fi(8f), fi(20f), fi(8f)); setBackgroundColor(Color.WHITE); gravity = Gravity.TOP or Gravity.START
+    }
+    private val hint = Ui.text(c, "", 10f * sc, Color.WHITE, false).apply {
+        maxLines = 1; includeFontPadding = false; setPadding(fi(20f), 0, fi(20f), fi(8f))
+        background = Ui.rounded(0x99000000.toInt(), fx(16f)); gravity = Gravity.BOTTOM or Gravity.START
+    }
+    private val above = FrameLayout(c)
+    private val below = FrameLayout(c)
     /** Velo opaco con "Cargando…" mientras no hay primer fotograma (nunca una ventana negra vacía). */
-    private val veil = Ui.text(c, "Cargando…", 11f, 0xB3FFFFFF.toInt(), true).apply {
-        gravity = Gravity.CENTER; background = Ui.rounded(0xFF101218.toInt(), rOut - c.dp(4))
+    private val veil = Ui.text(c, "Cargando…", 11f * sc, 0xB3FFFFFF.toInt(), true).apply {
+        gravity = Gravity.CENTER; background = Ui.rounded(0xFF101218.toInt(), fx(20f))
     }
     var corner = 1; private set   // 0 arriba-izq. · 1 arriba-der. · 2 abajo-izq. · 3 abajo-der.
     var controlling = false; private set
     /** Vídeo en ventana de hardware (SurfaceView): sin animaciones de posición ni de escala. */
     private val hwVideo = content is android.view.SurfaceView
 
+    private companion object {
+        /** Alto de las cajas que recortan los paneles, en px del Figma (asoman como mucho 83 px arriba y 44 abajo). */
+        const val ABOVE_H = 88f; const val BELOW_H = 48f
+        /** Figma «Ease in and out back» = cubic-bezier(0.7, −0.4, 0.4, 1.4); Smart Animate de 500 ms. */
+        val BACK: android.view.animation.Interpolator = android.view.animation.PathInterpolator(0.7f, -0.4f, 0.4f, 1.4f)
+        const val MS = 500L
+        /** 6.1A → 6.1B: «After delay» 800 ms; 6.2A → 6.2B: 2000 ms. */
+        const val T_TITLE = 800L; const val T_HOLD = 2000L
+        /**
+         * Borde superior de cada panel respecto al borde superior de la ventana, en px del Figma, por estado
+         * (6.1A, 6.1B, 6.2A, 6.2B). Canal: 617−622, 578−624, 541−624, 589−592. Programa: 622−622, 638−624, 578−624,
+         * 602−592. Teclas: 741−622, 709−624, 777−624, 705−592. Ventana: 622, 624, 624, 592 (sube 32 px al final).
+         */
+        val TITLE_Y = floatArrayOf(-5f, -46f, -83f, -3f)
+        val PROG_Y = floatArrayOf(0f, 14f, -46f, 10f)
+        val HINT_Y = floatArrayOf(119f, 85f, 153f, 113f)
+        val WIN_Y = floatArrayOf(0f, 2f, 2f, -30f)
+    }
+
     init {
         clipChildren = false; clipToPadding = false
         addView(content, LayoutParams(wPx, hPx).apply { setMargins(pad, pad, pad, pad) })
-        // 0.8.8: SIN radio en la capa del vídeo (SurfaceControl.setCornerRadius). Ese radio obligaba a SurfaceFlinger a
-        // componer por GPU (composición CLIENT) mientras había PiP: el vídeo del PiP se mezclaba con el principal (se veía
-        // "transparente") y toda la interfaz cambiaba de color. Ahora el vídeo es un rectángulo opaco que va por el plano
-        // hardware y las esquinas redondeadas las pinta la propia interfaz: unas máscaras del color del bisel encima.
+        // 0.8.8: SIN radio en la capa del vídeo: el vídeo es un rectángulo opaco por el plano de hardware y las esquinas
+        // redondeadas (10 dp = 20 px del Figma) las pinta la interfaz encima.
         addView(veil, LayoutParams(wPx, hPx).apply { setMargins(pad, pad, pad, pad) })
         addView(CornerMask(c), LayoutParams(wPx, hPx).apply { setMargins(pad, pad, pad, pad) })
-        frame.background = frameDrawable(false)
-        addView(frame, LayoutParams(wPx + 2 * pad, hPx + 2 * pad))
-        addView(label, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply { setMargins(pad + c.dp(8), 0, 0, pad + c.dp(8)) })
-        addView(audio, LayoutParams(c.dp(26), c.dp(26), Gravity.TOP or Gravity.END).apply { setMargins(0, pad + c.dp(8), pad + c.dp(8), 0) })
-        val hintLp = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
-        hintLp.topMargin = hPx + 2 * pad + c.dp(8)
-        addView(hint, hintLp)
+        // paneles por DEBAJO de la ventana (orden del Figma: canal, teclas, programa, ventana)
+        above.addView(chTitle, LayoutParams(winW, panelH))
+        above.addView(prog, LayoutParams(winW, panelH))
+        addView(above, LayoutParams(winW, fi(ABOVE_H)).apply { leftMargin = inset; topMargin = inset - fi(ABOVE_H) })
+        below.addView(hint, LayoutParams(winW, panelH))
+        addView(below, LayoutParams(winW, fi(BELOW_H)).apply { leftMargin = inset; topMargin = inset + winH })
+        // marco (sombra + relleno + borde): ocupa la vista más 6 dp por lado para que quepa la sombra
+        val sh = c.dp(6)
+        addView(frame, LayoutParams(totalW + 2 * sh, totalH + 2 * sh).apply { setMargins(-sh, -sh, -sh, -sh) })
+        addView(audio, LayoutParams(fi(52f), fi(52f), Gravity.TOP or Gravity.END).apply { setMargins(0, inset + fi(24f), inset + fi(24f), 0) })
+        hint.text = hintText()
+        stage(0, false)
     }
 
-    /**
-     * Radio del vídeo en su propia capa: 1) SurfaceView.setCornerRadius (API 31+, oculta pero sin restricción en el
-     * aparato) o 2) SurfaceControl.Transaction.setCornerRadius sobre SurfaceView.getSurfaceControl() (API 29+). Ambas
-     * recortan en SurfaceFlinger, así que valen también para superficies seguras (Widevine) sin TextureView.
-     */
-    /** Esquinas del vídeo pintadas por la interfaz (encima del agujero del SurfaceView): fuera del rectángulo redondeado
-     *  interior se rellena con el color del bisel, así el vídeo se ve con esquinas redondas sin tocar su capa. */
+    /** Esquinas del vídeo pintadas por la interfaz: fuera del rectángulo redondeado (10 dp) se rellena con #14161B. */
     private inner class CornerMask(c: Context) : View(c) {
-        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = bezelColor }
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bezelColor }
         private val path = android.graphics.Path()
-        override fun onDraw(cv: android.graphics.Canvas) {
-            val r = (rOut - bezel).coerceAtLeast(2f)
+        override fun onDraw(cv: Canvas) {
+            val r = fx(20f)
             path.reset(); path.fillType = android.graphics.Path.FillType.EVEN_ODD
             path.addRect(0f, 0f, width.toFloat(), height.toFloat(), android.graphics.Path.Direction.CW)
             path.addRoundRect(0f, 0f, width.toFloat(), height.toFloat(), r, r, android.graphics.Path.Direction.CW)
@@ -94,59 +135,123 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
         }
     }
 
-    @Suppress("unused")
-    private fun applyVideoRadius() {
-        val sv = content as? android.view.SurfaceView ?: return
-        val r = innerRadius(controlling)
-        // Android 14 bloquea por reflexión normal las API ocultas (NoSuchMethodException en 0.8.5): HiddenApiBypass.
-        // Se aplican las dos: la de SurfaceView (persistente en sus transacciones) y la de la capa directamente.
-        val ok = ArrayList<String>()
-        val err = ArrayList<String>()
-        try { org.lsposed.hiddenapibypass.HiddenApiBypass.invoke(android.view.SurfaceView::class.java, sv, "setCornerRadius", r); ok += "SurfaceView" }
-        catch (e: Throwable) { err += "SurfaceView ${e.javaClass.simpleName}: ${e.message}" }
-        try {
-            val sc = sv.surfaceControl
-            if (sc != null && sc.isValid) {
-                val t = android.view.SurfaceControl.Transaction()
-                org.lsposed.hiddenapibypass.HiddenApiBypass.invoke(android.view.SurfaceControl.Transaction::class.java, t, "setCornerRadius", sc, r)
-                t.apply(); ok += "SurfaceControl"
+    /**
+     * Marco de la ventana: sombra (desenfoque 12 px, extensión 4 px, negro 31 %), relleno #14161B y borde exterior. [f]
+     * interpola entre «sobre el directo» (0: 1 dp, blanco 35 %, radio 12 dp) y «enfocado» (1: 3 dp, blanco 100 %,
+     * radio 14 dp). Recorta fuera el rectángulo del vídeo: no tapa la capa de vídeo.
+     */
+    private inner class WindowFrame(c: Context) : View(c) {
+        var f = 1f
+            set(v) { field = v; invalidate() }
+        private val sh = c.dpf(6f) // margen extra de la vista del marco (layout), no del diseño
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bezelColor }
+        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.WHITE }
+        // Figma «blur 12» = desviación típica 6 px = 3 dp; radio de Skia = (σ − 0,5) / 0,57735
+        private val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x4F000000
+            val sigma = fx(6f) // desenfoque 12 px = σ 6 px
+            maskFilter = android.graphics.BlurMaskFilter(((sigma - 0.5f) / 0.57735f).coerceAtLeast(1f), android.graphics.BlurMaskFilter.Blur.NORMAL)
+        }
+        private val win = RectF(); private val r2 = RectF(); private val vid = RectF()
+        init { setLayerType(LAYER_TYPE_SOFTWARE, null) } // BlurMaskFilter solo en software
+        override fun onDraw(cv: Canvas) {
+            val k = f.coerceIn(-0.3f, 1.3f) // el rebote del «back» se deja pasar un poco, como en el Figma
+            // radio 24 → 28 px, borde 2 → 6 px (escalados con la talla)
+            val radius = fx(24f + 4f * k)
+            val bw = fx(2f + 4f * k).coerceAtLeast(0f)
+            val ba = (0.35f + 0.65f * k).coerceIn(0f, 1f)
+            win.set(sh + inset, sh + inset, sh + inset + winW, sh + inset + winH)
+            vid.set(win.left + bezel, win.top + bezel, win.right - bezel, win.bottom - bezel)
+            cv.save()
+            cv.clipOutRect(vid)
+            // sombra (extensión 2 dp) — Figma pinta la sombra de la ventana fuera de ella
+            val spread = fx(4f)
+            r2.set(win); r2.inset(-spread, -spread)
+            cv.save(); cv.clipOutPath(android.graphics.Path().apply { addRoundRect(win, radius, radius, android.graphics.Path.Direction.CW) })
+            cv.drawRoundRect(r2, radius + spread, radius + spread, shadow); cv.restore()
+            cv.drawRoundRect(win, radius, radius, fill)
+            // borde EXTERIOR: el trazo va centrado en un rectángulo agrandado bw/2
+            if (bw > 0f) {
+                stroke.strokeWidth = bw; stroke.alpha = (ba * 255).toInt()
+                r2.set(win); r2.inset(-bw / 2f, -bw / 2f)
+                cv.drawRoundRect(r2, radius + bw / 2f, radius + bw / 2f, stroke)
             }
-        } catch (e: Throwable) { err += "SurfaceControl ${e.javaClass.simpleName}: ${e.message}" }
-        val how = if (ok.isNotEmpty()) ok.joinToString("+") + " (ocultas)" else "ninguno (${err.joinToString(" / ")})"
-        if (how != lastRadiusHow) { lastRadiusHow = how; android.util.Log.i("ZapTV-PIP", "radio del vídeo ${r} px vía $how") }
-    }
-    private var lastRadiusHow = ""
-
-    private fun frameDrawable(focused: Boolean): LayerDrawable {
-        val c = context
-        val r = rOut
-        // anillos de "sombra" (exteriores al vídeo) + borde; sin relleno
-        // sombra suave exterior + bisel opaco (tapa el borde del vídeo bezel px por cada lado) + aro fino o de foco
-        val s1 = GradientDrawable().apply { cornerRadius = r + inset; setStroke(inset - c.dp(2), 0x50000000) }
-        val bz = GradientDrawable().apply { cornerRadius = r; setStroke(bezel, bezelColor) }
-        val ring = GradientDrawable().apply { cornerRadius = r + c.dp(if (focused) 3 else 1); setStroke(c.dp(if (focused) 3 else 1), if (focused) Color.WHITE else 0x59FFFFFF) }
-        val ri = inset - c.dp(if (focused) 3 else 1)
-        return LayerDrawable(arrayOf(s1, bz, ring)).apply {
-            setLayerInset(1, inset, inset, inset, inset)
-            setLayerInset(2, ri, ri, ri, ri)
+            cv.restore()
         }
     }
 
-    fun setLoading(on: Boolean) {
-        veil.animate().cancel()
-        if (on) { veil.visibility = VISIBLE; veil.alpha = 1f }
-        else veil.animate().alpha(0f).setStartDelay(0).setDuration(160).withEndAction { veil.visibility = GONE }.start()
+    /**
+     * Estados del prototipo: 0 = 6.1A cargando, 1 = 6.1B (asoma el canal), 2 = 6.2A cargado (canal, programa y teclas),
+     * 3 = 6.2B recogido (la ventana sube 32 px = 16 dp).
+     */
+    private var stage = -1
+    private var loaded = false
+    private var stageAt = 0L
+    /** La entrada (6.1A → 6.2B) ya terminó: a partir de aquí el modo control despliega (6.2A) y recoge (6.2B). */
+    private var introDone = false
+    private val toTitle = Runnable { if (stage == 0 && !loaded) stage(1, true) }
+    private val toLoaded = Runnable { if (loaded && stage < 2) { stage(2, true); scheduleFold() } }
+    // en la entrada se recoge a los 2 s aunque siga el modo control (como el prototipo); después, solo al salir del modo
+    private val toFolded = Runnable { if (stage == 2 && (!introDone || !controlling)) { stage(3, true); introDone = true } }
+    private var frameAnim: ValueAnimator? = null
+    /** Desplazamiento vertical de la ventana en el estado actual (WIN_Y); se suma a la posición de la esquina. */
+    private var settleDy = 0f
+
+    private fun stage(s: Int, anim: Boolean) {
+        stage = s; stageAt = android.os.SystemClock.uptimeMillis()
+        val aboveH = fi(ABOVE_H).toFloat()
+        val wy = fx(WIN_Y[s])
+        // posición relativa a la ventana; «above» acaba en el borde superior, «below» empieza en el inferior
+        val tTitle = aboveH + fx(TITLE_Y[s])
+        val tProg = aboveH + fx(PROG_Y[s])
+        val tHint = fx(HINT_Y[s]) - winH
+        // 6.1A/6.1B: borde blanco 6 px; 6.2: 2 px al 35 % (y blanco si se controla el PiP pasada la entrada)
+        val focus = if (s <= 1 || (s == 2 && controlling && introDone)) 1f else 0f
+        listOf(chTitle, prog, hint).forEach { it.animate().cancel() }
+        frameAnim?.cancel()
+        if (!anim) {
+            chTitle.translationY = tTitle; prog.translationY = tProg; hint.translationY = tHint; frame.f = focus
+            settleDy = wy
+            return
+        }
+        chTitle.animate().translationY(tTitle).setStartDelay(0).setDuration(MS).setInterpolator(BACK).start()
+        prog.animate().translationY(tProg).setStartDelay(0).setDuration(MS).setInterpolator(BACK).start()
+        hint.animate().translationY(tHint).setStartDelay(0).setDuration(MS).setInterpolator(BACK).start()
+        if (frame.f != focus) frameAnim = ValueAnimator.ofFloat(frame.f, focus).apply {
+            duration = MS; interpolator = BACK; addUpdateListener { frame.f = it.animatedValue as Float }; start()
+        }
+        if (wy != settleDy) {
+            val delta = wy - settleDy
+            settleDy = wy
+            // ventana de hardware: salto directo (0.8.22); de GPU (TextureView): Smart Animate con rebote
+            if (hwVideo) translationY += delta
+            else animate().translationY(translationY + delta).setStartDelay(0).setDuration(MS).setInterpolator(BACK).start()
+        }
     }
 
-    fun setTitle(t: String) { label.text = t }
+    private fun scheduleFold() { removeCallbacks(toFolded); postDelayed(toFolded, MS + T_HOLD) }
+
+    fun setLoading(on: Boolean) {
+        veil.animate().cancel()
+        if (on) { veil.visibility = VISIBLE; veil.alpha = 1f; return }
+        // 6.1B → 6.2A (Smart Animate 500 ms): el velo (ausente en 6.2A) se funde mientras salen los paneles
+        veil.animate().alpha(0f).setStartDelay(0).setDuration(MS).setInterpolator(BACK).withEndAction { veil.visibility = GONE }.start()
+        if (loaded) return
+        loaded = true
+        // si el canal aún está asomando (6.1B), se espera a que acabe su animación
+        val wait = if (stage == 1) (stageAt + MS - android.os.SystemClock.uptimeMillis()).coerceAtLeast(0) else 0L
+        removeCallbacks(toTitle); removeCallbacks(toLoaded); postDelayed(toLoaded, wait)
+    }
+
+    fun setTitle(t: String) { chTitle.text = t }
+    fun setProgram(t: String) { if (prog.text.toString() != t) prog.text = t }
     fun setAudio(on: Boolean) { audio.visibility = if (on) VISIBLE else GONE }
 
     private fun target(parentW: Int, parentH: Int, k: Int): Pair<Float, Float> {
         val m = context.dp(42); val mt = context.dp(64)
-        val totalW = wPx + 2 * pad; val totalH = hPx + 2 * pad
         val x = if (k % 2 == 0) m else parentW - totalW - m
         val y = if (k < 2) mt else parentH - totalH - context.dp(56)
-        return x.toFloat() to y.toFloat()
+        return x.toFloat() to y.toFloat() + settleDy
     }
 
     /** Coloca en la esquina [k]; [animate] desliza desde la posición actual. */
@@ -161,14 +266,22 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
         }
     }
 
-    /** Entrada: escala + fundido del marco y la etiqueta. */
+    /** Entrada: escala (solo vídeo de GPU) y arranque de la secuencia del prototipo. */
     fun enter() {
-        pivotX = (wPx / 2 + pad).toFloat(); pivotY = (hPx / 2 + pad).toFloat()
+        pivotX = (totalW / 2).toFloat(); pivotY = (totalH / 2).toFloat()
         if (!hwVideo) {
             scaleX = 0.88f; scaleY = 0.88f
             animate().scaleX(1f).scaleY(1f).setStartDelay(0).setDuration(180).setInterpolator(Ui.DECEL).start()
         }
-        Ui.stagger(listOf(frame, label), dxDp = 0f, dyDp = 6f, stepMs = 30, ms = 160)
+        Ui.stagger(listOf(frame), dxDp = 0f, dyDp = 6f, stepMs = 30, ms = 160)
+        // 6.1A → 6.1B a los 0,8 s → 6.2A al tener imagen → 6.2B 2 s después
+        loaded = false; introDone = false; settleDy = 0f; stage(0, false)
+        removeCallbacks(toTitle); postDelayed(toTitle, T_TITLE)
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(toTitle); removeCallbacks(toLoaded); removeCallbacks(toFolded); frameAnim?.cancel()
+        super.onDetachedFromWindow()
     }
 
     /** Salida: escala hacia abajo rápida (140 ms) y [end]. */
@@ -178,21 +291,34 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
         animate().scaleX(0.86f).scaleY(0.86f).setStartDelay(0).setDuration(140).setInterpolator(Ui.FOSI).withEndAction(end).start()
     }
 
-    /** Modo control (flechas mueven, OK intercambia, Atrás cierra): borde blanco y una pista de teclas. */
+    /** Modo control (flechas mueven, OK intercambia, Atrás cierra): borde blanco y los paneles desplegados. */
     fun setControl(on: Boolean) {
         if (controlling == on) return
         controlling = on
-        frame.background = frameDrawable(on)
-        if (on) {
-            // 0.8.22: el mando Orange no tiene INFO: la talla se cambia con OK largo (o en Opciones > Tamaño del PiP)
-            hint.text = "Flechas: mover · OK: intercambiar · OK largo: tamaño · Atrás: cerrar"
-            hint.visibility = VISIBLE; hint.alpha = 0f; hint.translationY = -context.dpf(6f)
-            hint.animate().alpha(1f).translationY(0f).setStartDelay(0).setDuration(160).setInterpolator(Ui.DECEL).start()
-            if (!hwVideo) animate().scaleX(1.04f).scaleY(1.04f).setStartDelay(0).setDuration(180).setInterpolator(Ui.BOUNCE).start()
-        } else {
-            hint.animate().alpha(0f).setStartDelay(0).setDuration(120).withEndAction { hint.visibility = GONE }.start()
-            if (!hwVideo) animate().scaleX(1f).scaleY(1f).setStartDelay(0).setDuration(150).setInterpolator(Ui.FOSI).start()
+        // 0.8.22: el mando Orange no tiene INFO: la talla se cambia con OK largo. Formato del Figma «OK: Intercambiar | …»
+        if (hint.text.isNullOrEmpty()) hint.text = hintText()
+        // durante la entrada manda la secuencia del prototipo
+        if (!introDone) return
+        removeCallbacks(toFolded)
+        if (on) stage(2, true) else stage(3, true)
+    }
+
+    /**
+     * Teclas con el estilo del Figma (140:1315): tecla y separador Inter Bold 22 px (11 sp), acción Inter Regular 20 px
+     * (10 sp), blanco; mismo orden y «| » final que el diseño («OK: Intercambiar | Atrás: … | … | »).
+     */
+    private fun hintText(): CharSequence {
+        val sb = android.text.SpannableStringBuilder()
+        val bold = Ui.font(context, true); val reg = Ui.font(context, false)
+        fun add(t: String, b: Boolean) {
+            val st = sb.length; sb.append(t)
+            sb.setSpan(android.text.style.TypefaceSpan(if (b) bold else reg), st, sb.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.setSpan(android.text.style.AbsoluteSizeSpan(fi(if (b) 22f else 20f), false), st, sb.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
+        val items = listOf("OK" to "Intercambiar", "Atrás" to "Cerrar", "OK largo" to "Tamaño", "Flechas" to "Mover")
+        items.forEachIndexed { i, (k, a) -> add((if (i > 0) "| " else "") + "$k: ", true); add("$a ", false) }
+        add("| ", true)
+        return sb
     }
 
     /** Esquina vecina según la flecha pulsada (izq./der. cambian de lado, arriba/abajo de altura). */

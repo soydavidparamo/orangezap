@@ -63,7 +63,7 @@ class VodActivity : Activity() {
         super.onCreate(savedInstanceState)
         api = OrangeApi(applicationContext)
         section = intent.getStringExtra(EXTRA_SECTION)?.firstOrNull() ?: 'C'
-        root = FrameLayout(this).apply { setBackgroundColor(0xFF080A10.toInt()) }
+        root = FullRedrawFrame(this).apply { setBackgroundColor(0xFF080A10.toInt()) }
         setContentView(root)
         buildBrowse()
         buildCurso()
@@ -118,7 +118,8 @@ class VodActivity : Activity() {
             addView(ImageView(c).apply { setImageResource(R.drawable.ic_orangezap_mark) }, LinearLayout.LayoutParams(c.dp(36), c.dp(36)))
             addView(LinearLayout(c).apply {
                 orientation = LinearLayout.VERTICAL
-                addView(Ui.text(c, "OrangeZap", 13f, Ui.TEXT_DIM, true))
+                // 0.8.23: con los parámetros por defecto (MATCH_PARENT en columna WRAP) medía el ancho de la sección: «Orange»
+                addView(Ui.text(c, "OrangeZap", 13f, Ui.TEXT_DIM, true).apply { maxLines = 1 }, LinearLayout.LayoutParams(-2, -2))
                 addView(Ui.text(c, sectionName(section), 24f, Ui.TEXT, true), LinearLayout.LayoutParams(-2, -2).apply { topMargin = c.dp(2) })
             }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = c.dp(14) })
         }
@@ -342,12 +343,17 @@ class VodActivity : Activity() {
 
     // ---------------- fila «En curso» (0.8.22) ----------------
     private var cursoRow: View? = null
+    private var cursoSig: String? = null
 
     /** Fila «En curso» arriba del todo (películas a medias y series empezadas de esta sección), tarjetas 16:9 con lo que
      *  queda y una barra de progreso naranja (propuesta Figma 53-1690). Se rehace al volver del reproductor. */
     private fun buildCurso() {
         val c = this
         val list = VodResume.forSection(c, section)
+        // 0.8.23: sin cambios, la fila no se rehace (al volver del reproductor no parpadea)
+        val sig = list.joinToString("|") { "${it.key}@${it.posMs / 60_000}" }
+        if (cursoRow != null && sig == cursoSig) return
+        cursoSig = sig
         val old = cursoRow
         val hadFocus = old?.findFocus() != null
         val firstWasCurso = old != null && firstCard != null && isInside(firstCard!!, old)

@@ -175,8 +175,12 @@ class OttPlayer(context: Context, private val surface: android.view.View, privat
     private val vodLicense = HashMap<String, String?>()
 
     /** 0.8.18: vídeo bajo demanda (GetVideoPlayingInfo con el dispositivo propio) por el mismo camino que el directo. */
-    fun playVod(videoId: String, services: List<String> = emptyList()) {
+    /** 0.8.23: posición de arranque del siguiente start() (VOD reanudado: sin fotograma de 00:00 y salto). */
+    private var startAtMs = 0L
+
+    fun playVod(videoId: String, services: List<String> = emptyList(), startMs: Long = 0L) {
         val g = ++gen
+        startAtMs = startMs.coerceAtLeast(0)
         t0 = android.os.SystemClock.elapsedRealtime()
         startOver = null; lowest = false; frozenRetried = false
         releasePlayer()
@@ -213,6 +217,7 @@ class OttPlayer(context: Context, private val surface: android.view.View, privat
 
     fun play(id: String, startOverPid: String? = null) {
         val g = ++gen
+        startAtMs = 0L
         t0 = android.os.SystemClock.elapsedRealtime()
         startOver = startOverPid
         lowest = false
@@ -521,7 +526,8 @@ class OttPlayer(context: Context, private val surface: android.view.View, privat
         }
         playerListener = pl
         p.addListener(pl)
-        p.setMediaItem(MediaItem.Builder().setUri(src.url).setMimeType(src.mime).build())
+        val item = MediaItem.Builder().setUri(src.url).setMimeType(src.mime).build()
+        if (startAtMs > 0) { Log.i(tag, "canal $id: arranque en ${startAtMs / 1000} s"); p.setMediaItem(item, startAtMs) } else p.setMediaItem(item)
         p.prepare()
         p.playWhenReady = true
         player = p

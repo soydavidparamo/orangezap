@@ -48,6 +48,18 @@ object CacheJanitor {
         main.postDelayed(periodic, 8_000)
     }
 
+    /**
+     * 0.8.23: la pasada cada 2 h no bastaba: recorriendo Cine/Series las carátulas subieron la caché de 57 a 174 MB en
+     * 15 min (tope 96 MB). Ahora, cada 16 MB descargados se lanza una pasada en segundo plano.
+     */
+    private const val WRITE_TRIGGER = 16L * 1024 * 1024
+    private val sinceRun = java.util.concurrent.atomic.AtomicLong(0)
+    fun written(bytes: Long) {
+        if (sinceRun.addAndGet(bytes) < WRITE_TRIGGER) return
+        sinceRun.set(0)
+        app?.let { a -> main.post { runAsync(a, "por descargas") } }
+    }
+
     fun runAsync(c: Context, why: String) {
         if (running) return
         running = true

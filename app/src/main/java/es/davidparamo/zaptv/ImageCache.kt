@@ -84,6 +84,7 @@ object ImageCache {
                 }
             } }
             tmp.renameTo(out)
+            CacheJanitor.written(total.toLong())
         } finally { conn.disconnect() }
     }
 }

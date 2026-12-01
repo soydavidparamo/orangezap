@@ -29,7 +29,7 @@ class MainActivity : Activity() {
             return
         }
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-        val root = FrameLayout(this).apply { setBackgroundColor(Ui.BG_DARK) }
+        val root = FullRedrawFrame(this).apply { setBackgroundColor(Ui.BG_DARK) }
         val b = ZapBarView(
             this,
             onZap = { ch ->

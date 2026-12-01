@@ -420,3 +420,18 @@ class ChannelCard(c: Context, val channel: Channel, private val showNumber: Bool
     }
 }
 
+
+/**
+ * 0.8.23 (parpadeo, vídeo de David parpadeo-0822): raíz de las actividades con vídeo. En el Sagemcom, la interfaz con
+ * redibujado parcial (solo la zona que cambia) deja en los otros búferes de la ventana restos de fotogramas antiguos
+ * («Cargando…» y el título encima de la película, alternando al ritmo del reloj de la barra; antes, el vídeo "solo en la
+ * mitad de abajo"). Cada vez que cambia algo dentro, se invalida también la raíz: el daño es la ventana entera y cada
+ * búfer se repinta completo. Coste: un redibujado de 1920×1080 de la interfaz por cambio (el vídeo va aparte).
+ */
+open class FullRedrawFrame(c: android.content.Context) : android.widget.FrameLayout(c) {
+    private var inFull = false
+    override fun onDescendantInvalidated(child: View, target: View) {
+        super.onDescendantInvalidated(child, target)
+        if (!inFull) { inFull = true; try { invalidate() } finally { inFull = false } }
+    }
+}
