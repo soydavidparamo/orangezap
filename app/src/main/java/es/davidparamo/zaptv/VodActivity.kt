@@ -388,6 +388,7 @@ class VodActivity : Activity() {
         val hadFocus = old?.findFocus() != null
         val firstWasCurso = old != null && firstCard != null && isInside(firstCard!!, old)
         if (old != null) { rowsCol.removeView(old); cursoRow = null; if (firstWasCurso) firstCard = null }
+        Log.i(TAG, "fila En curso: ${list.size} tarjetas (${sectionName(section)})")
         if (list.isEmpty()) {
             val r0 = rowsCol.getChildAt(0)
             if (firstWasCurso && r0 != null) { firstCard = firstIn(r0); if (hadFocus && detail == null) firstCard?.requestFocus() }

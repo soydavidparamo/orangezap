@@ -75,8 +75,10 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     private var u7dSeekPending = false
     /** Audio/subtítulos pedidos desde la ficha de OTRO canal: se abre el selector cuando ese canal tenga imagen. */
     private var pendingPicker: Pair<String, Int>? = null
-    /** Tras intercambiar, el antiguo principal pasa al PiP cuando el nuevo principal tenga imagen. */
-    private var pendingPip: String? = null
+    /** 0.9.0.1: PiP diferido (intercambio, prueba adb o restaurar tras un zapping). Solo vale para el principal
+     *  [mainId] y durante [PIP_PENDING_MS]: en la 0.9.0 un pedido viejo arrancaba un PiP solo, en otro zapping. */
+    private data class PendingPip(val id: String, val mainId: String?, val at: Long, val why: String)
+    private var pendingPip: PendingPip? = null
     private var capture = false
     /** IPTV con reason 9 (CAS sin derechos) repetido: el canal se reproduce por su emisión OTT de forma transparente. */
     private var casOtt = false
@@ -93,9 +95,37 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     private var pipChannel: Channel? = null
     private var pipReady = false
     private var audioOnPip = false
+
+    /**
+     * 0.9.0.1: ciclo de vida ÚNICO del PiP. Toda entrada y salida pasa por [startPip] / [pipReadyNow] / [failPip] /
+     * [stopPip] y cambia de estado con [pipTo] (log «ZapTV-PIP estado A -> B (motivo)»).
+     *  IDLE -> STARTING (startPip) -> PLAYING (primera imagen) -> STOPPING (stopPip) -> IDLE
+     *  STARTING/PLAYING -> FAILED (error, sin imagen) -> STOPPING -> IDLE, con aviso
+     * Cada arranque lleva un número [pipGen]: los avisos de un reproductor de PiP anterior se ignoran.
+     * Reglas: (1) un PiP solo arranca por una orden explícita (lista, ficha, intercambio, talla o prueba adb), nunca
+     * durante un zapping: si el principal aún no tiene imagen se aplaza a su primera imagen (solo para ESE principal);
+     * (2) antes de sintonizar otro principal se libera el decodificador del PiP (vuelve con la imagen del nuevo);
+     * (3) si el principal se queda sin imagen o su decodificador falla con un PiP abierto, se cierra el PiP y se
+     * recupera el principal; (4) los reintentos del PiP (textura -> SurfaceView, seguro <-> no seguro) solo con el
+     * principal con imagen, y como mucho uno por arranque.
+     */
+    private enum class PipState { IDLE, STARTING, PLAYING, FAILED, STOPPING }
+    private var pipState = PipState.IDLE
+    private var pipGen = 0
+    private var pipRetried = false
+    private fun pipTo(s: PipState, why: String) {
+        if (pipState != s) Log.i(PIP_TAG, "estado ${pipState.name} -> ${s.name} ($why)")
+        pipState = s
+    }
+    /** El principal tiene imagen (tuneCurrent la pone a false en cada zapping): solo entonces puede arrancar un PiP. */
+    private fun mainReady() = videoOk && !isFinishing
+    /** Pedido de lista PiP en curso (la lista se carga en otro hilo): un zapping o un panel la invalidan. */
+    private var pickerReq = 0
+    private var mainDecoderRecovered = false
+
     private val pipWatch = Runnable {
         if (pip != null && !pipReady) {
-            if (pipPlayer?.retryNonSecure() == true) ui.postDelayed(pipWatch2, 9_000)
+            if (mainReady() && !pipRetried && pipPlayer?.retryNonSecure() == true) { pipRetried = true; ui.postDelayed(pipWatch2, 9_000) }
             else failPip("Este canal no admite PiP (sin imagen)")
         }
     }
@@ -147,6 +177,11 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     private val tvStall = Runnable {
         val ch = channels.getOrNull(idx)
         if (ch != null && !ottMode && !denied && !tvVideoNow && trick == 0 && !paused) {
+            if (pip != null) {
+                // 0.9.0.1: el principal sin imagen con un PiP abierto: primero se libera el decodificador del PiP
+                Log.w(PIP_TAG, "principal ${ch.id} sin imagen con PiP ${pipChannel?.id}: cierro el PiP y libero su decodificador")
+                stopPip(animated = false); hint.show("PiP cerrado para recuperar ${ch.name}", 3000)
+            }
             if (tvStallRetries < 1) {
                 tvStallRetries++
                 Log.w("ZapTV", "IPTV ${ch.id} ${ch.name}: sin imagen ${TV_STALL_MS} ms; re-tune")
@@ -277,7 +312,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             val main = if (ottMode && o != null) "OTT pos=${o.positionMs()} reloj=${o.wallClockOf(o.positionMs())} detrás=${o.behindMs()} ventana=${o.windowMs()} startover=${o.startOver != null} fotogramas=${o.framesRendered()}${u7d?.let { " u7d=«${it.title}» ${Ui.hm(it.startMs)} live=${o.isLiveWindow()} inicio=${o.windowStartWallMs()} pos=${posLabel(0)}" } ?: ""}"
                 else "IPTV vídeo=$tvVideoNow ts=$tsAvailable tsCurrent=$tsCurrent"
             val pp = pipPlayer
-            val pipS = if (pip != null) "PiP ${pipChannel?.id} listo=$pipReady fotogramas=${pp?.framesRendered()} audioEnPip=$audioOnPip" else "sin PiP"
+            val pipS = if (pip != null) "PiP ${pipChannel?.id} listo=$pipReady fotogramas=${pp?.framesRendered()} audioEnPip=$audioOnPip control=${pip?.controlling} esquina=${pip?.corner} talla=${if (Prefs.pipSmall(this@PlayerActivity)) "S" else "M"} estado=${pipState.name}" else "sin PiP estado=${pipState.name}"
             Log.i("ZapTV-PROBE", "${ch?.id} ${ch?.name} | $main | trick=x$trick paused=$paused | $pipS | panel=${panel?.javaClass?.simpleName}")
             ui.postDelayed(this, 2000)
         }
@@ -302,11 +337,15 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         if (i.hasExtra("probe")) { probe = i.getBooleanExtra("probe", false); ui.removeCallbacks(probeTick); if (probe) ui.post(probeTick) }
         i.getStringExtra("pip")?.let { id ->
             // PiP de prueba: si el canal pedido ya está en grande, se abre al momento; si no, al primer fotograma
-            if (!i.hasExtra("channelId") && videoOk) channels.firstOrNull { it.id == id }?.let { ui.postDelayed({ startPip(it) }, 300) } else pendingPip = id
+            if (!i.hasExtra("channelId") && mainReady()) channels.firstOrNull { it.id == id }?.let { ch -> ui.postDelayed({ startPip(ch, origin = "prueba") }, 300) }
+            else pendingPip = PendingPip(id, i.getStringExtra("channelId") ?: channels.getOrNull(idx)?.id, SystemClock.uptimeMillis(), "prueba")
         }
         // 0.8.16: sonda VOD de solo lectura (adb: --es vodProbe "TVPLAY_14028,SKY_10016")
         i.getStringExtra("vodProbe")?.let { ids -> Thread { try { OrangeApi(applicationContext).vodProbe(ids.split(',').map { it.trim() }.filter { it.isNotEmpty() }) } catch (e: Exception) { Log.w("ZapTV-VOD", "sonda: ${e.message}") } }.start(); return }
+        // 0.9.0.1: pruebas adb: --es vod S|C abre Series o Cine sin teclas (VodActivity no está exportada)
+        i.getStringExtra("vod")?.firstOrNull()?.let { sec -> closePanel(animated = false); openVod(sec); return }
         if (i.getBooleanExtra("pipClose", false)) { stopPip(animated = true); return }
+        if (i.getBooleanExtra("pipControl", false)) { setPipControl(true); return } // pruebas adb: modo control sin teclas
         if (i.getBooleanExtra("pipSwap", false)) { swapPip(); return }
         // talla de prueba: --es pipSize S|M (lo mismo que INFO/verde en modo control del PiP)
         i.getStringExtra("pipSize")?.let { z -> if ((z == "S") != Prefs.pipSmall(this)) togglePipSize(); return }
@@ -473,10 +512,20 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             pendingPicker = null
             if (channels.getOrNull(idx)?.id == id) ui.postDelayed({ if (panel == null) openTrackPicker(type) }, 900)
         }
-        pendingPip?.let { id ->
+        pendingPip?.let { pp ->
             pendingPip = null
-            val ch = channels.firstOrNull { it.id == id }
-            if (ch != null && ch.id != channels.getOrNull(idx)?.id) ui.postDelayed({ startPip(ch) }, 400)
+            val main = channels.getOrNull(idx)
+            val age = SystemClock.uptimeMillis() - pp.at
+            val ch = channels.firstOrNull { it.id == pp.id }
+            when {
+                ch == null || ch.id == main?.id -> Log.i(PIP_TAG, "pendiente ${pp.id} (${pp.why}) descartado: es el principal")
+                pp.mainId != main?.id -> Log.i(PIP_TAG, "pendiente ${pp.id} (${pp.why}) descartado: era para ${pp.mainId}, principal ${main?.id}")
+                age > PIP_PENDING_MS -> Log.i(PIP_TAG, "pendiente ${pp.id} (${pp.why}) descartado: caducado (${age} ms)")
+                else -> {
+                    val g = pipGen
+                    ui.postDelayed({ if (pipGen == g && pip == null && channels.getOrNull(idx)?.id == pp.mainId) startPip(ch, origin = pp.why) }, 400)
+                }
+            }
         }
     }
 
@@ -493,7 +542,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         ui.removeCallbacks(watchdog)
         seekOsd.out(); subs.visibility = View.GONE
         curtain.channel(ch)
-        if (pipChannel?.id == ch.id) stopPip(animated = true) // el canal del PiP pasa a la pantalla grande
+        pipBeforeTune(ch)
         if (ch.ott) { // el input de Sagemcom no resuelve canales OTT: SIEMPRE reproductor propio
             ottRetries = 0
             if (OrangeAccount.configured(this)) playOttDebounced(ch)
@@ -638,6 +687,16 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             Log.w("ZapTV", "OTT de respaldo (CAS) no disponible para ${ch.name}: $msg")
             casOtt = false
             if (!casVariant(ch)) { leaveOtt(); curtain.message("Este canal no está incluido en tu suscripción") }
+            return
+        }
+        if (ottMode && pip != null && !mainDecoderRecovered && (msg.contains("DECODER", true) || msg == OttPlayer.FROZEN)) {
+            // 0.9.0.1: fallo del decodificador del principal con un PiP abierto (0.9.0: Neox negro con La 1 UHD en el PiP):
+            // se cierra el PiP (libera su decodificador) y se recupera el principal una vez, sin ir a Orange
+            mainDecoderRecovered = true
+            Log.w(PIP_TAG, "principal ${ch.id} falla ($msg) con PiP ${pipChannel?.id}: cierro el PiP y recupero el principal")
+            stopPip(animated = false)
+            status.show("Recuperando ${ch.name}…", loading = true)
+            ui.postDelayed({ if (ottMode && channels.getOrNull(idx)?.id == ch.id) ott.play(ch.id) }, 800)
             return
         }
         OrangeAccount.setLastError(this, "${ch.lcn ?: ""} ${ch.name}: ${msg.removePrefix(OttPlayer.SOURCE_PREFIX)}")
@@ -1301,7 +1360,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         }
         o.row(R.drawable.ic_audio, "Audio", { audioLabel() }) { closePanel(); openTrackPicker(0) }
         o.row(R.drawable.ic_subs, "Subtítulos", { subsLabel() }) { closePanel(); openTrackPicker(1) }
-        o.row(R.drawable.ic_pip, "Imagen en imagen (PiP)", { pipChannel?.let { "${it.name}  ·  OK para cambiar de canal" } ?: "Elegir canal" }) { closePanel(); openPipPicker() }
+        o.row(R.drawable.ic_pip, "Imagen en imagen (PiP)", { pipChannel?.let { "${it.name}  ·  OK para cambiar de canal" } ?: "Elegir canal" }) { closePanel(); openPipPicker("opciones") }
         if (pip != null) {
             o.row(R.drawable.ic_swap, "Intercambiar PiP ↔ principal", { pipChannel?.name ?: "" }) { closePanel(); swapPip() }
             o.row(R.drawable.ic_volume, "Sonido", { if (audioOnPip) "En el PiP" else "En la pantalla grande" }) { togglePipAudio() }
@@ -1457,8 +1516,8 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             closePanel(); banner.setInteractive(false)
             when {
                 pip != null && (isMain || pipChannel?.id == ch.id) -> stopPip(animated = true)
-                isMain -> openPipPicker()
-                else -> startPip(ch)
+                isMain -> openPipPicker("ficha")
+                else -> startPip(ch, origin = "ficha")
             }
         }
         override fun pipActive(ch: Channel) = pip != null && (pipChannel?.id == ch.id || ch.id == channels.getOrNull(idx)?.id)
@@ -1705,12 +1764,25 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
      * segunda sesión IPTV (solo onVideoUnavailable reason=1). Un canal "IPTV" se pide a Orange por OTT con su id; si
      * Orange no lo da o el decodificador falla dos veces, se cierra con aviso (nunca queda una ventana negra).
      */
-    private fun startPip(ch: Channel, surfaceOnly: Boolean = false) {
+    private fun startPip(ch: Channel, surfaceOnly: Boolean = false, origin: String) {
         if (!OrangeAccount.configured(this)) { hint.show("Para el PiP inicia sesión de Orange TV en Ajustes"); return }
         val main = channels.getOrNull(idx)
         if (ch.id == main?.id) { hint.show("${ch.name} ya está en la pantalla grande"); return }
+        val retry = origin == RETRY
+        if (!mainReady()) {
+            // 0.9.0.1: nunca durante un zapping (el principal aún no tiene imagen): una orden explícita se aplaza a la
+            // primera imagen de ESTE principal; un reintento interno se abandona con aviso
+            if (retry) { failPip("Este canal no admite PiP ahora"); return }
+            Log.i(PIP_TAG, "pedido $origin de ${ch.id} aplazado: el principal ${main?.id} aún no tiene imagen")
+            stopPip(animated = false)
+            pendingPip = PendingPip(ch.id, main?.id, SystemClock.uptimeMillis(), origin)
+            return
+        }
         stopPip(animated = false)
-        Log.i(PIP_TAG, "inicio: canal ${ch.id} ${ch.name} (ott=${ch.ott}) sobre principal ${main?.id} ${if (ottMode) "OTT tunnel" else "IPTV TvView"}")
+        if (!retry) pipRetried = false
+        val gen = ++pipGen
+        pipTo(PipState.STARTING, "$origin ${ch.id}")
+        Log.i(PIP_TAG, "inicio ($origin): canal ${ch.id} ${ch.name} (ott=${ch.ott}) sobre principal ${main?.id} ${if (ottMode) "OTT tunnel" else "IPTV TvView"}")
         // 0.8.9: sin decodificador seguro -> TextureView (lo compone la GPU dentro de la interfaz, sin ventana de vídeo
         // de hardware: el principal ya no se pone verde). Con decodificador seguro -> SurfaceView (lo único que admite
         // contenido protegido). El canal se marca como "seguro" la primera vez que el reproductor elige uno.
@@ -1729,16 +1801,21 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         w.enter()
         w.setLoading(true)
         val player = OttPlayer(this, sv, object : OttPlayer.Listener {
-            override fun onOttReady() { pipReadyNow(ch) }
-            override fun onOttPlaying() { pipReadyNow(ch) }
+            override fun onOttReady() { if (gen == pipGen) pipReadyNow(ch) }
+            override fun onOttPlaying() { if (gen == pipGen) pipReadyNow(ch) }
             override fun onOttBuffering() {}
             override fun onOttError(msg: String) {
+                if (gen != pipGen) { Log.i(PIP_TAG, "error de un PiP anterior (canal ${ch.id}): $msg; ignorado"); return }
                 Log.w(PIP_TAG, "error canal ${ch.id}: $msg")
-                if (texture && !msg.startsWith(OttPlayer.SOURCE_PREFIX) && pipChannel?.id == ch.id) {
-                    // con textura, un contenido que exige decodificador seguro falla: se reintenta una vez en SurfaceView
+                // 0.9.0.1: sin decodificador libre (BERR_OUT_OF_DEVICE_MEMORY): ni reintento ni SurfaceView, se cierra limpio
+                if (msg == OttPlayer.PIP_NO_DECODER) { failPip("PiP no disponible ahora: el decodificador de vídeo está ocupado"); return }
+                if (msg == OttPlayer.FROZEN) { failPip("PiP cerrado: la imagen de ${ch.name} se ha congelado"); return }
+                if (texture && !pipRetried && mainReady() && !msg.startsWith(OttPlayer.SOURCE_PREFIX) && msg != OttPlayer.FROZEN && pipChannel?.id == ch.id) {
+                    // con textura, un contenido que exige decodificador seguro falla: se reintenta UNA vez en SurfaceView
                     Log.i(PIP_TAG, "canal ${ch.id}: fallo con textura; reintento en SurfaceView")
+                    pipRetried = true
                     Prefs.setPipSecure(this@PlayerActivity, ch.id)
-                    ui.post { if (pipChannel?.id == ch.id) startPip(ch, surfaceOnly = true) }
+                    ui.post { if (gen == pipGen && pipChannel?.id == ch.id) startPip(ch, surfaceOnly = true, origin = RETRY) }
                     return
                 }
                 // "no disponible por Internet" solo si Orange no da la fuente; un fallo del reproductor/decodificador
@@ -1749,10 +1826,11 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         player.pipSmall = small
         if (texture) player.onSecureOnTexture = {
             ui.post {
-                if (pipChannel?.id == ch.id && pipPlayer === player) {
+                if (gen == pipGen && pipChannel?.id == ch.id && pipPlayer === player) {
                     Log.i(PIP_TAG, "canal ${ch.id}: decodificador seguro; paso a SurfaceView")
                     Prefs.setPipSecure(this, ch.id)
-                    startPip(ch, surfaceOnly = true)
+                    pipRetried = true
+                    startPip(ch, surfaceOnly = true, origin = RETRY)
                 }
             }
         }
@@ -1766,6 +1844,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     private fun pipReadyNow(ch: Channel) {
         if (pipReady || pipChannel?.id != ch.id) return
         pipReady = true
+        pipTo(PipState.PLAYING, "primera imagen ${ch.id}")
         ui.removeCallbacks(pipWatch); ui.removeCallbacks(pipWatch2)
         pip?.setLoading(false)
         Log.i(PIP_TAG, "imagen: canal ${ch.id} drm=${pipPlayer?.drm}")
@@ -1778,12 +1857,15 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
 
     private fun failPip(msg: String) {
         Log.i(PIP_TAG, "cierre con aviso: $msg")
+        pipTo(PipState.FAILED, msg)
         stopPip(animated = true)
         hint.show(msg, 3000)
     }
 
     private fun stopPip(animated: Boolean) {
-        val w = pip ?: return
+        val w = pip ?: run { if (pipState != PipState.IDLE) pipTo(PipState.IDLE, "sin ventana"); return }
+        pipTo(PipState.STOPPING, "canal ${pipChannel?.id}")
+        pipGen++ // cualquier aviso tardío del reproductor que se libera ya no es del PiP actual
         pip = null
         ui.removeCallbacks(pipWatch); ui.removeCallbacks(pipWatch2); ui.removeCallbacks(pipCtlEnd)
         // release del PiP: listeners fuera antes de liberar, espera máx. 250 ms (el decodificador seguro termina de
@@ -1792,7 +1874,25 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         pipPlayer = null; pipChannel = null; pipReady = false
         if (audioOnPip) { audioOnPip = false; mainVolume(1f) }
         if (animated) w.exit { root.removeView(w) } else root.removeView(w)
+        pipTo(PipState.IDLE, "liberado")
         refreshActiveStates()
+    }
+
+    /**
+     * 0.9.0.1: antes de sintonizar el principal [next]. Se invalida la lista PiP en carga y los pedidos aplazados para
+     * otro principal, y se libera el decodificador del PiP ANTES de que el principal pida el suyo. Si el PiP tenía imagen,
+     * vuelve solo cuando el nuevo principal tenga imagen (restaurar); si estaba arrancando, se cancela.
+     */
+    private fun pipBeforeTune(next: Channel) {
+        mainDecoderRecovered = false
+        pickerReq++
+        pendingPip?.let { if (it.mainId != next.id) { Log.i(PIP_TAG, "pendiente ${it.id} (${it.why}) descartado por zapping a ${next.id}"); pendingPip = null } }
+        if ((panel as? OptionsView)?.tag == PIP_PICKER) closePanel(animated = false)
+        val ch = pipChannel ?: return
+        val wasPlaying = pipState == PipState.PLAYING
+        Log.i(PIP_TAG, "zapping a ${next.id}: libero el PiP ${ch.id} (${pipState.name}) antes de sintonizar el principal")
+        stopPip(animated = false)
+        if (wasPlaying && ch.id != next.id) pendingPip = PendingPip(ch.id, next.id, SystemClock.uptimeMillis(), "restaurar")
     }
 
     private fun setPipControl(on: Boolean) {
@@ -1870,7 +1970,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         if (k < 0) return
         Log.i(PIP_TAG, "intercambio: ${p.id} a la pantalla grande, ${main.id} al PiP")
         stopPip(animated = false)
-        pendingPip = main.id
+        pendingPip = PendingPip(main.id, p.id, SystemClock.uptimeMillis(), "intercambio")
         zapTo(k)
     }
 
@@ -1880,7 +1980,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         Prefs.setPipSmall(this, small)
         val ch = pipChannel
         Log.i(PIP_TAG, "talla ${if (small) "S" else "M"}${ch?.let { " (canal ${it.id})" } ?: ""}")
-        if (ch != null) { stopPip(animated = false); startPip(ch) } // el sonido vuelve a la pantalla grande
+        if (ch != null) { stopPip(animated = false); startPip(ch, origin = "talla") } // el sonido vuelve a la pantalla grande
         hint.show(if (small) "PiP pequeño (S)" else "PiP normal (M)")
     }
 
@@ -1896,16 +1996,39 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     private fun mainVolume(v: Float) { if (ottMode) ottP?.muted = v == 0f else try { tv.setStreamVolume(v) } catch (_: Exception) {} }
 
     /** Elegir canal para el PiP: primero los que Orange da sin DRM (HLS en abierto, los más fiables), luego con DRM. */
-    private fun openPipPicker() {
+    private fun openPipPicker(origin: String) {
         val app = applicationContext
         val list = channels
         val cur = channels.getOrNull(idx)?.id
+        // 0.9.0.1: la lista se carga en otro hilo; solo se abre si sigue siendo la última petición, para el mismo
+        // principal, en menos de PIP_PICKER_MAX_MS y sin otro panel (en la 0.9.0 apareció sola durante un zapping)
+        val req = ++pickerReq
+        val asked = SystemClock.uptimeMillis()
+        Log.i(PIP_TAG, "lista PiP pedida ($origin) con principal $cur")
         Thread {
             val info = try { OrangeApi(app).channels() } catch (e: Exception) { Log.w(PIP_TAG, "lista OTT: ${e.message}"); emptyMap() }
             runOnUiThread {
-                if (isDestroyed || panel != null) return@runOnUiThread
+                val late = SystemClock.uptimeMillis() - asked
+                val why = when {
+                    isDestroyed || isFinishing -> "actividad cerrada"
+                    req != pickerReq -> "pedido anulado (zapping u otra lista)"
+                    channels.getOrNull(idx)?.id != cur -> "cambió el principal"
+                    late > PIP_PICKER_MAX_MS -> "llegó tarde (${late} ms)"
+                    panel != null -> "hay otro panel (${panel?.javaClass?.simpleName})"
+                    !hasWindowFocus() -> "sin foco"
+                    else -> null
+                }
+                if (why != null) { Log.i(PIP_TAG, "lista PiP descartada: $why"); return@runOnUiThread }
                 val o = OptionsView(this, "Canal para PiP")
+                o.tag = PIP_PICKER
                 o.closeOnPick = true
+                val shown = SystemClock.uptimeMillis()
+                fun pick(ch: Channel) {
+                    // un OK que ya venía en cola al abrirse la lista no elige canal
+                    if (SystemClock.uptimeMillis() - shown < 500) { Log.i(PIP_TAG, "lista PiP: OK ignorado (recién abierta)"); return }
+                    Log.i(PIP_TAG, "lista PiP: elegido ${ch.id} ${ch.name}")
+                    closePanel(); startPip(ch, origin = "lista")
+                }
                 fun free(ch: Channel) = info[ch.id]?.let { it.sourceType.equals("HLS", true) && it.externalUrl != null } == true
                 // 0.8.8: en orden de número de canal (1 → 999), sin agrupar por DRM; el canal de la pantalla grande no
                 // sale (es el principal: por eso no aparecía Antena 3 cuando estaba en grande)
@@ -1913,8 +2036,8 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
                 Log.i(PIP_TAG, "lista PiP: ${cands.size} canales (principal $cur), primeros ${cands.take(4).joinToString { "${it.lcn}:${it.id}" }}")
                 for (ch in cands) {
                     val known = info.isEmpty() || info.containsKey(ch.id)
-                    if (free(ch)) o.row(R.drawable.ic_pip, pipTitle(ch), { "Sin DRM" }) { closePanel(); startPip(ch) }
-                    else o.row(R.drawable.ic_pip, pipTitle(ch), { if (known) "Con DRM" else "Solo IPTV · puede no admitir PiP" }) { closePanel(); startPip(ch) }
+                    if (free(ch)) o.row(R.drawable.ic_pip, pipTitle(ch), { "Sin DRM" }) { pick(ch) }
+                    else o.row(R.drawable.ic_pip, pipTitle(ch), { if (known) "Con DRM" else "Solo IPTV · puede no admitir PiP" }) { pick(ch) }
                 }
                 if (cands.isEmpty()) o.row(R.drawable.ic_info, "No hay otros canales") { closePanel() }
                 sidePanel(o)
@@ -1929,6 +2052,13 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         private const val TRICK_TICK_MS = 250L
         private const val LIVE_EDGE_MS = 3_000L
         private const val PIP_TAG = "ZapTV-PIP"
+        /** Un PiP aplazado (intercambio, prueba, restaurar) caduca si el principal no tiene imagen en este tiempo. */
+        private const val PIP_PENDING_MS = 20_000L
+        /** La lista de canales PiP se descarta si tarda más que esto en cargarse (0.9.0: se abrió sola, tarde). */
+        private const val PIP_PICKER_MAX_MS = 4_000L
+        private const val PIP_PICKER = "pipPicker"
+        /** Origen de los reintentos internos del PiP (textura -> SurfaceView). */
+        private const val RETRY = "reintento"
         private const val TV_STALL_MS = 9_000L
         private val CORNERS = arrayOf("Arriba izquierda", "Arriba derecha", "Abajo izquierda", "Abajo derecha")
         private val MEDIA = setOf(

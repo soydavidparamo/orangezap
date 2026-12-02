@@ -95,6 +95,9 @@ class OttPlayer(context: Context, private val surface: android.view.View, privat
         const val UPGRADE_MIN_BUFFER_MS = 5_000L
         const val PIP_MAX_BITRATE = 2_500_000
         const val PIP_UNSUPPORTED = "PIP_UNSUPPORTED"
+        /** 0.9.0.1: el decodificador del PiP no se pudo crear (nexus BERR_OUT_OF_DEVICE_MEMORY: c2.bcm.decoder.avc.secure
+         *  reserva SIEMPRE 3840×2160 ×10 búferes, 164 MB, sea cual sea la pista; otra app u otro decodificador los tiene). */
+        const val PIP_NO_DECODER = "PIP_NO_DECODER"
         /** Prefijo de los errores al obtener la fuente (Orange no da el canal por Internet), frente a errores del reproductor. */
         const val SOURCE_PREFIX = "SRC:"
         const val NOT_INCLUDED = "No está incluido en los paquetes que tienes contratados en Orange."
@@ -509,7 +512,13 @@ class OttPlayer(context: Context, private val surface: android.view.View, privat
                 Log.w(tag, "ExoPlayer ${error.errorCodeName} canal $id", error)
                 if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { p.seekToDefaultPosition(); p.prepare(); return }
                 // PiP: un fallo de decodificador se reintenta UNA vez con la pista mínima; si repite, se avisa (sin negro)
-                if (pip && error.errorCode in 4001..4006 /* ERROR_CODE_DECODER_* y DECODING_FAILED */) {
+                if (pip && error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED) {
+                    // 0.9.0.1: sin reintento con la pista mínima (el seguro pide la misma memoria con 640×360 que con
+                    // 854×480: 0.9.0, La 2 falló dos veces seguidas); se avisa y el PiP se cierra limpio
+                    Log.w(tag, "canal $id: el decodificador del PiP no arranca (memoria de vídeo ocupada); sin reintento")
+                    listener.onOttError(PIP_NO_DECODER); return
+                }
+                if (pip && error.errorCode in 4002..4006 /* ERROR_CODE_DECODER_QUERY_FAILED, DECODING_* */) {
                     if (!lowest) {
                         lowest = true
                         Log.i(tag, "canal $id: ${error.errorCodeName} -> reintento con la pista de menor bitrate")
@@ -552,13 +561,13 @@ class OttPlayer(context: Context, private val surface: android.view.View, privat
             if (now - lastFrameChange < FREEZE_MS) return
             val id = channelId ?: return
             lastFrameChange = now
-            if (!frozenRetried) {
+            if (!frozenRetried && !pip) { // 0.9.0.1: el PiP no recrea su decodificador por su cuenta (lo decide PlayerActivity)
                 frozenRetried = true
                 Log.w(tag, "canal $id: imagen congelada ${FREEZE_MS} ms (fotogramas=$n); reintento con un reproductor nuevo")
                 val s0 = lastSource ?: return
                 releasePlayer(); start(id, s0)
             } else {
-                Log.w(tag, "canal $id: imagen congelada otra vez; se avisa")
+                Log.w(tag, "canal $id: imagen congelada${if (frozenRetried) " otra vez" else ""}; se avisa")
                 listener.onOttError(FROZEN)
             }
         }
