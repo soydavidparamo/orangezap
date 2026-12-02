@@ -42,7 +42,8 @@ class VodActivity : Activity() {
         const val HERO_IMG = 338
         /** Mínimo bajo el texto del destacado; el resto lo marca el alto real de la columna (B26). */
         const val HERO_ROWS_MIN = 200
-        const val HERO_SCRIM = 400
+        /** 0.9.0 (B30): el velo solo cubre la imagen del destacado (338 dp), no la zona de las filas. */
+        const val HERO_SCRIM = HERO_IMG
     }
 
     private val ui = Handler(Looper.getMainLooper())
@@ -104,10 +105,12 @@ class VodActivity : Activity() {
             setPadding(0, c.dp(12), 0, c.dp(260)) // holgura para la escala 1,08 del foco de la primera fila
         }
         rowsScroll.addView(rowsCol)
-        browse.addView(rowsScroll, FrameLayout.LayoutParams(-1, -1).apply { topMargin = c.dp(HERO_ROWS_MIN) })
         heroImg = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0f }
         browse.addView(heroImg, FrameLayout.LayoutParams(c.dp(600), c.dp(HERO_IMG), Gravity.TOP or Gravity.END))
         browse.addView(HeroScrim(c), FrameLayout.LayoutParams(-1, c.dp(HERO_SCRIM), Gravity.TOP))
+        // 0.9.0 (B30): las filas van ENCIMA de la imagen y de su velo. Antes el velo (400 dp, opaco abajo) se añadía
+        // después de las filas y tapaba «En curso» (y≈424–713 px), que estaba en el árbol pero no se veía.
+        browse.addView(rowsScroll, FrameLayout.LayoutParams(-1, -1).apply { topMargin = c.dp(HERO_ROWS_MIN) })
         heroHead = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
             addView(header())

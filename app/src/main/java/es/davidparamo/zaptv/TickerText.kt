@@ -56,7 +56,9 @@ class TickerText(c: Context) : TextView(c) {
         val lay = layout
         if (!rolling || lay == null || loop <= 0f) { super.onDraw(canvas); return }
         val pl = paddingLeft.toFloat()
-        val pt = paddingTop.toFloat() + extendedPaddingTop
+        // 0.9.0: antes paddingTop + extendedPaddingTop (el relleno superior contaba DOS veces: al empezar a
+        // desplazarse el texto bajaba y en los paneles del PiP se cortaba por abajo). Mismo sitio que TextView.
+        val pt = extendedPaddingTop.toFloat() + vOffset(lay)
         val save = canvas.save()
         // recorte al área de contenido: el relleno izquierdo/derecho se respeta (B25: «D» recortada, texto a ras)
         canvas.clipRect(paddingLeft, 0, (width - paddingRight).coerceAtLeast(paddingLeft), height)
@@ -65,6 +67,18 @@ class TickerText(c: Context) : TextView(c) {
         canvas.translate(loop, 0f)
         lay.draw(canvas)
         canvas.restoreToCount(save)
+    }
+
+    /** Desplazamiento vertical de la gravedad (como TextView.getVerticalOffset). */
+    private fun vOffset(lay: Layout): Float {
+        val box = height - extendedPaddingTop - extendedPaddingBottom
+        val free = (box - lay.height).toFloat()
+        if (free <= 0f) return 0f
+        return when (gravity and android.view.Gravity.VERTICAL_GRAVITY_MASK) {
+            android.view.Gravity.CENTER_VERTICAL -> free / 2f
+            android.view.Gravity.BOTTOM -> free
+            else -> 0f
+        }
     }
 
     private fun revise() {
