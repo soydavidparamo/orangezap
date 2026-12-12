@@ -280,6 +280,8 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             val tim = app.getSystemService(TV_INPUT_SERVICE) as TvInputManager
             val list: List<TvInputInfo> = try { tim.tvInputList } catch (_: Exception) { emptyList() }
             val inp = list.firstOrNull { it.id.contains("com.sagemcom.stb.tvinput") }?.id
+                ?: list.firstOrNull { it.id.contains("net.quber.tvinput") && it.id.endsWith("/HW1") }?.id
+                ?: list.firstOrNull { it.id.contains("net.quber.tvinput") }?.id
             val chs = ChannelStore.load(app).filter { it.usable && it.id.toLongOrNull() != null }.sortedBy { it.lcn ?: Int.MAX_VALUE }
             EpgStore.warm(app)
             runOnUiThread {
