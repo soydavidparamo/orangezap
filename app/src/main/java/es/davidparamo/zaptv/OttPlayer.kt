@@ -231,7 +231,8 @@ class OttPlayer(context: Context, private val surface: android.view.View, privat
             // zapping rápido: si ya se pidió otro canal, no se resuelve este (antes se encolaban ~12 manifiestos)
             if (g != gen) return@execute
             try {
-                if (!OrangeAccount.deviceRegistered(c)) api.ensureDevice()
+                Log.i(OrangeApi.TAG, "play $id deco=" + Deco.label())
+                if (!Deco.isKaon && !OrangeAccount.deviceRegistered(c)) api.ensureDevice()
                 if (g != gen) return@execute
                 val info = try { api.channels()[id] } catch (e: Exception) { Log.w(OrangeApi.TAG, "lista de canales: ${e.message}"); null }
                 val src = if (startOverPid == null && info != null && info.sourceType.equals("HLS", true) && info.externalUrl != null) {
@@ -258,6 +259,8 @@ class OttPlayer(context: Context, private val surface: android.view.View, privat
      */
     private fun liveSource(id: String, info: OttChannelInfo?, pid: String? = null): Source {
         fun playback(): OttPlayback = try { api.livePlayback(id, pid) } catch (e: OrangeException) {
+            // En KAON no hay terminal ZapTV: no forzar ensureDevice/cuenta.
+            if (Deco.isKaon) throw e
             // Si Orange ya no reconoce el terminal propio, se vuelve a comprobar/registrar y se reintenta una vez.
             OrangeAccount.setDeviceRegistered(c, false); api.ensureDevice(); api.livePlayback(id, pid)
         }
@@ -277,6 +280,7 @@ class OttPlayer(context: Context, private val surface: android.view.View, privat
         var lastCode = 0
         for (round in 0..1) {
             if (round == 1) {
+                if (Deco.isKaon) break // sin cuenta ZapTV que refrescar
                 Log.i(OrangeApi.TAG, "canal $id: manifiesto rechazado ($lastCode); sesión nueva de ZapTV y URL fresca")
                 api.cookie(forceNew = true)
                 OrangeAccount.setDeviceRegistered(c, false); api.ensureDevice()
