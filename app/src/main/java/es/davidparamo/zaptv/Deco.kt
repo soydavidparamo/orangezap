@@ -29,3 +29,12 @@ object Deco {
         else -> "other(" + Build.MANUFACTURER + "/" + Build.MODEL + ")"
     }
 }
+
+/**
+ * 0.9.1: ¿hay sesión Orange utilizable para OTT, timeshift, U7D y PiP? Cuenta ZapTV o, SOLO en KAON, la sesión del
+ * propio deco (OrangeCheckService: serial + getCurrentCookie). En Infinity / resto es exactamente
+ * OrangeAccount.configured (comportamiento sin cambios).
+ */
+object OrangeSession {
+    fun available(c: android.content.Context): Boolean = Deco.isKaon || OrangeAccount.configured(c)
+}

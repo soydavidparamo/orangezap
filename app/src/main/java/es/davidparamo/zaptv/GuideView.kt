@@ -386,7 +386,7 @@ class GuideView(
             Kind.FUTURE -> "Se emite ${CatchupStore.untilLabel(d.start)} a las ${Ui.hm(d.start)}"
             Kind.PAST -> when {
                 r.ok -> "Disponible en Últimos 7 días hasta ${CatchupStore.untilLabel(until)} a las ${Ui.hm(until)}"
-                !OrangeAccount.configured(c) -> "Para verlo, inicia sesión de Orange TV en Ajustes"
+                !OrangeSession.available(c) -> "Para verlo, inicia sesión de Orange TV en Ajustes"
                 d.pid == null -> "Orange no da el id de este programa: no se puede reproducir"
                 d.flags == 0 -> "Orange no ofrece este programa en Últimos 7 días"
                 CatchupStore.state(c, channel) == CatchupStore.State.NO -> "Este canal no tiene Últimos 7 días"

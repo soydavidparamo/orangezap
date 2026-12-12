@@ -57,7 +57,7 @@ object Zapper {
     }
 
     /** ¿Se reproduce dentro de ZapTV? IPTV siempre (TvView); OTT si hay sesión de Orange TV (ExoPlayer + Widevine). */
-    fun inApp(c: Context, ch: Channel) = Prefs.ownPlayer(c) && ch.usable && (!ch.ott || OrangeAccount.configured(c))
+    fun inApp(c: Context, ch: Channel) = Prefs.ownPlayer(c) && ch.usable && (!ch.ott || OrangeSession.available(c))
 
     /** Reproduce un canal "como ZapTV": IPTV por TvView, OTT con el reproductor propio; sin sesión, delega en Orange. */
     fun play(c: Context, ch: Channel) {

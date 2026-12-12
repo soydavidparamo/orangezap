@@ -168,6 +168,14 @@ class OrangeApi(context: Context) {
     }
 
     fun cookie(forceNew: Boolean = false): String {
+        // 0.9.1 KAON: la identidad es la sesión del propio deco (OrangeCheckService), no la cuenta ZapTV.
+        // Así funcionan Bouquets/GetChannelList (URL de los HLS externos), U7D y "desde el principio". Infinity: sin cambios.
+        if (Deco.isKaon) {
+            try { return KaonOrangeCheck.cookie(c, forceNew) } catch (e: Exception) {
+                if (!OrangeAccount.configured(c)) throw OrangeException("KAON: sin sesión del deco (" + (e.message ?: e.javaClass.simpleName) + ")")
+                Log.w(TAG, "KAON sesión deco falló (" + (e.message ?: e.javaClass.simpleName) + "); respaldo cuenta ZapTV")
+            }
+        }
         if (!forceNew) OrangeAccount.cookie(c, COOKIE_MAX_AGE)?.let { return it }
         val u = OrangeAccount.user(c); val p = OrangeAccount.pass(c)
         if (u.isNullOrBlank() || p.isNullOrBlank()) throw OrangeException("Inicia sesión en Ajustes > Cuenta Orange TV")

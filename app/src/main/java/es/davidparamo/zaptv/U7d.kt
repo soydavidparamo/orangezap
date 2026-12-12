@@ -48,7 +48,7 @@ object CatchupStore {
         return State.UNKNOWN
     }
 
-    fun offered(c: Context, ch: Channel) = OrangeAccount.configured(c) && state(c, ch) != State.NO
+    fun offered(c: Context, ch: Channel) = OrangeSession.available(c) && state(c, ch) != State.NO
 
     fun programFailed(c: Context, pid: String) = sp(c).getBoolean("fp_$pid", false)
 
@@ -244,7 +244,7 @@ class U7dGuideView(
         markDay()
         clearDetail()
         // lista de canales de Orange en segundo plano: marca HLS externos y el campo de catch-up si Orange lo trae
-        if (OrangeAccount.configured(c) && OrangeApi.cachedChannel(channel.id) == null) Thread {
+        if (OrangeSession.available(c) && OrangeApi.cachedChannel(channel.id) == null) Thread {
             try { OrangeApi(c).channels() } catch (_: Exception) {}
             ui.post { refreshNotice() }
         }.apply { priority = Thread.MIN_PRIORITY; start() }
@@ -259,7 +259,7 @@ class U7dGuideView(
     private fun refreshNotice() {
         val st = CatchupStore.state(c, channel)
         notice.text = when {
-            !OrangeAccount.configured(c) -> "Para ver programas emitidos, inicia sesión de Orange TV en Ajustes de ZapTV"
+            !OrangeSession.available(c) -> "Para ver programas emitidos, inicia sesión de Orange TV en Ajustes de ZapTV"
             st == CatchupStore.State.NO || dayNoCu -> "Este canal no tiene Últimos 7 días"
             else -> ""
         }

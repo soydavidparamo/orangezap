@@ -286,6 +286,19 @@ class OttPlayer(context: Context, private val surface: android.view.View, privat
                 OrangeAccount.setDeviceRegistered(c, false); api.ensureDevice()
             }
             val pb = playback()
+            // 0.9.1: HLS externo (canales FAST: BBC Series, Runtime…). Orange devuelve el marcador «…/std/externalURL» en
+            // live-hls-ntc.cdns.cdn.orangetv.orange.es, que no tiene registro DNS (tampoco en DNS públicos). La URL real
+            // viene en GetChannelList (extrafield externalStreamingUrl), que en KAON ya se pide con la sesión del deco.
+            if (pid == null && pb.sourceType.equals("HLS", true) && pb.url.substringBefore('?').endsWith("/externalURL")) {
+                val ext = info?.externalUrl ?: try { api.channels(force = true)[id]?.externalUrl } catch (e: Exception) {
+                    Log.w(OrangeApi.TAG, "canal " + id + ": lista de canales para HLS externo: " + e.message); null
+                }
+                if (ext != null) {
+                    Log.i(OrangeApi.TAG, "canal " + id + ": HLS externo vía GetChannelList " + describe(ext))
+                    return Source(ext, MimeTypes.APPLICATION_M3U8, null)
+                }
+                throw OrangeException("Canal HLS externo: Orange solo da el marcador externalURL (host sin DNS) y la lista de canales no trae la URL")
+            }
             Log.i(OrangeApi.TAG, "canal $id: ${pb.sourceType} ${describe(pb.url)} das=${info?.das} bpk=${bpk != null}")
             val candidates = if (bpk != null) listOf(withBpk(pb.url), pb.url) else listOf(pb.url)
             for (u in candidates) {

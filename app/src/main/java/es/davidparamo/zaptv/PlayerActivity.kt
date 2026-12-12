@@ -47,7 +47,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     private val ott: OttPlayer get() = ottP ?: OttPlayer(this, ottSurface, this).also { ottP = it }
     private var ottMode = false
     /** OTT en directo: cuenta ZapTV (Infinity / camino clásico) o sesión del deco en KAON (0.9.1). */
-    private fun canPlayOtt() = Deco.isKaon || OrangeAccount.configured(this)
+    private fun canPlayOtt() = OrangeSession.available(this)
     private var inputId: String? = null
     private var channels: List<Channel> = emptyList()
     private var idx = 0
@@ -235,7 +235,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             }
         }
         // lista de canales de Orange (caché de 24 h) en segundo plano: marca los canales sin Últimos 7 días (HLS externos)
-        if (OrangeAccount.configured(this)) Thread { try { OrangeApi(this).channels() } catch (_: Exception) {} }.apply { priority = Thread.MIN_PRIORITY; start() }
+        if (OrangeSession.available(this)) Thread { try { OrangeApi(this).channels() } catch (_: Exception) {} }.apply { priority = Thread.MIN_PRIORITY; start() }
         banner.onFavoritesChanged = { onFavChanged() }
         root.addView(banner, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         // Reloj: contenedor a todo el ancho; "arriba centro" = gravedad center_horizontal (centrado exacto, sin calcular x)
@@ -597,7 +597,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
      */
     private var startOverTrick = 0
     private fun startOverAt(ch: Channel?, wall: Long, resumeTrick: Int, seekWall: Long = wall): Boolean {
-        if (ch == null || !OrangeAccount.configured(this)) return false
+        if (ch == null || !OrangeSession.available(this)) return false
         val p = EpgStore.programs(this, ch.id).firstOrNull { it.startMs <= wall && wall < it.endMs } ?: return false
         if (wall - p.startMs < 5_000) return false // ya en el principio del programa
         clearCatchup()
@@ -982,7 +982,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     private fun switchToShiftSource(action: Int): Boolean {
         val ch = channels.getOrNull(idx) ?: return false
         if (ottMode || ch.ott) return false
-        if (!OrangeAccount.configured(this)) { seekOsd.show(R.drawable.ic_info, "Para pausar o retroceder, inicia sesión de Orange TV en Ajustes", null, false); return true }
+        if (!OrangeSession.available(this)) { seekOsd.show(R.drawable.ic_info, "Para pausar o retroceder, inicia sesión de Orange TV en Ajustes", null, false); return true }
         Log.i(KEY, "IPTV ${ch.id} ${ch.name}: TvView sin timeshift -> fuente OTT para timeshift (acción $action)")
         shiftOtt = true; pendingShift = action; pendingTrick = if (action == 1) 0 else action; videoOk = false; ottRetries = 1 // sin reintento: si falla se vuelve a IPTV
         curtain.channel(ch)
@@ -1501,8 +1501,8 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             if (cur?.id == ch.id && (if (ottMode) ottP?.canSeekToWallClock(p.startMs) == true else tsAvailable && tsStart > 0 && p.startMs >= tsStart)) return true
             // 0.8.22: si Orange ya dijo que este programa no tiene "desde el principio", el botón sale desactivado
             if (soKey(ch, p) in noStartOver) return false
-            if (cur?.id == ch.id) return OrangeAccount.configured(this@PlayerActivity)
-            return ch.ott && OrangeAccount.configured(this@PlayerActivity)
+            if (cur?.id == ch.id) return OrangeSession.available(this@PlayerActivity)
+            return ch.ott && OrangeSession.available(this@PlayerActivity)
         }
         override fun restart(ch: Channel, p: Program) {
             val cur = channels.getOrNull(idx)
@@ -1513,7 +1513,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             closePanel(); zapTo(k)
         }
         override fun record(ch: Channel, p: Program) = confirmRecording(ch, p)
-        override fun canPip(ch: Channel) = ch.usable && OrangeAccount.configured(this@PlayerActivity)
+        override fun canPip(ch: Channel) = ch.usable && OrangeSession.available(this@PlayerActivity)
         /** Botón PiP como interruptor: activo = cerrar; en el canal de la pantalla grande sin PiP = elegir canal. */
         override fun pip(ch: Channel) {
             val isMain = ch.id == channels.getOrNull(idx)?.id
@@ -1769,7 +1769,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
      * Orange no lo da o el decodificador falla dos veces, se cierra con aviso (nunca queda una ventana negra).
      */
     private fun startPip(ch: Channel, surfaceOnly: Boolean = false, origin: String) {
-        if (!OrangeAccount.configured(this)) { hint.show("Para el PiP inicia sesión de Orange TV en Ajustes"); return }
+        if (!OrangeSession.available(this)) { hint.show("Para el PiP inicia sesión de Orange TV en Ajustes"); return }
         val main = channels.getOrNull(idx)
         if (ch.id == main?.id) { hint.show("${ch.name} ya está en la pantalla grande"); return }
         val retry = origin == RETRY
@@ -1812,7 +1812,10 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
                 if (gen != pipGen) { Log.i(PIP_TAG, "error de un PiP anterior (canal ${ch.id}): $msg; ignorado"); return }
                 Log.w(PIP_TAG, "error canal ${ch.id}: $msg")
                 // 0.9.0.1: sin decodificador libre (BERR_OUT_OF_DEVICE_MEMORY): ni reintento ni SurfaceView, se cierra limpio
-                if (msg == OttPlayer.PIP_NO_DECODER) { failPip("PiP no disponible ahora: el decodificador de vídeo está ocupado"); return }
+                if (msg == OttPlayer.PIP_NO_DECODER) {
+                    if (Deco.isKaon) Log.w(PIP_TAG, "KAON HW: el 2.º reproductor no obtiene decodificador (límite Broadcom/Quber); no es el candado de cuenta")
+                    failPip(if (Deco.isKaon) "PiP no disponible en este deco: no hay un segundo decodificador libre" else "PiP no disponible ahora: el decodificador de vídeo está ocupado"); return
+                }
                 if (msg == OttPlayer.FROZEN) { failPip("PiP cerrado: la imagen de ${ch.name} se ha congelado"); return }
                 if (texture && !pipRetried && mainReady() && !msg.startsWith(OttPlayer.SOURCE_PREFIX) && msg != OttPlayer.FROZEN && pipChannel?.id == ch.id) {
                     // con textura, un contenido que exige decodificador seguro falla: se reintenta UNA vez en SurfaceView
@@ -1824,6 +1827,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
                 }
                 // "no disponible por Internet" solo si Orange no da la fuente; un fallo del reproductor/decodificador
                 // (p. ej. sin decodificador seguro libre con otro canal con DRM en grande) es "no admite PiP ahora"
+                if (Deco.isKaon && !msg.startsWith(OttPlayer.SOURCE_PREFIX)) Log.w(PIP_TAG, "KAON HW: fallo del reproductor/decodificador del PiP (canal " + ch.id + "): " + msg)
                 failPip(if (msg.startsWith(OttPlayer.SOURCE_PREFIX)) "PiP: ${ch.name} no está disponible por Internet" else "Este canal no admite PiP ahora")
             }
         }, tunneling = false, muted = true, pip = true)

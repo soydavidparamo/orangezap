@@ -43,6 +43,22 @@ object KaonOrangeCheck {
 
     data class Session(val serial: String, val identity: String)
 
+    private const val SESSION_TTL_MS = 5 * 60_000L
+    @Volatile private var cached: Pair<Long, Session>? = null
+
+    /** Sesión del deco cacheada 5 min (evita un bind por cada petición de la API). */
+    fun cachedSession(context: Context, forceNew: Boolean = false): Session {
+        val now = System.currentTimeMillis()
+        val hit = cached
+        if (!forceNew && hit != null && now - hit.first < SESSION_TTL_MS) return hit.second
+        val s = session(context)
+        cached = now to s
+        return s
+    }
+
+    /** 0.9.1: cabecera Cookie (identity + timestamp) de la sesión del deco para la API rtv de Orange. Nunca se registra. */
+    fun cookie(context: Context, forceNew: Boolean = false): String = cookieHeader(cachedSession(context, forceNew).identity)
+
     /**
      * Enlaza el servicio, obtiene serial + cookie de sesión del deco y suelta el bind.
      * @throws OrangeException si el bind falla o la sesión viene vacía.
