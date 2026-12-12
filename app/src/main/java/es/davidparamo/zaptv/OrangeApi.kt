@@ -301,14 +301,21 @@ class OrangeApi(context: Context) {
     /** [programId] (referenceProgramId de la EPG) = "desde el principio" del programa en emisión: el mismo
      *  GetLivePlayingInfo con time_shifting_service=catchup&program_external_id (get_tv_playback_url_start del addon). */
     fun livePlayback(channelId: String, programId: String? = null): OttPlayback {
+        // 0.9.1: en KAON reutilizar la sesión del deco (OrangeCheckService) antes que la cuenta ZapTV.
+        if (Deco.isKaon) {
+            try {
+                return KaonOrangeCheck.livePlayback(c, channelId, programId)
+            } catch (e: Exception) {
+                Log.w(TAG, "KAON sesión deco falló (" + (e.message ?: e.javaClass.simpleName) + "); respaldo cuenta ZapTV")
+            }
+        }
         val serial = OrangeAccount.serial(c)
-        val extra = if (programId != null) "&time_shifting_service=catchup&program_external_id=${enc(programId)}" else ""
-        val d = getJson(API_RTV + "GetLivePlayingInfo?client=json&include_cas_token=true$extra&channel_external_id=${enc(channelId)}&serial_number=${enc(serial)}", "Reproducción")
+        val extra = if (programId != null) "&time_shifting_service=catchup&program_external_id=" + enc(programId) else ""
+        val d = getJson(API_RTV + "GetLivePlayingInfo?client=json&include_cas_token=true" + extra + "&channel_external_id=" + enc(channelId) + "&serial_number=" + enc(serial), "Reproducción")
         val r = d.optJSONObject("response") ?: throw OrangeException("Reproducción: respuesta vacía")
         val url = r.optString("playingUrl").ifBlank { throw OrangeException("Reproducción: sin URL") }
         return OttPlayback(url, r.optString("casToken").ifBlank { null }, r.optString("sourceType"))
     }
-
     /** Petición de licencia Widevine: POST del challenge a widevinedrm?token=casToken (cabeceras del addon). */
     fun license(token: String, challenge: ByteArray): ByteArray {
         val u = URL("$LICENSE_URL?token=" + enc(token))

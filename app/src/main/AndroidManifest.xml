@@ -12,6 +12,11 @@
 
     <queries>
         <package android:name="com.orange.es.stb" />
+        <!-- 0.9.1 KAON: ver/enlazar OrangeCheckService (Android 11 package visibility) -->
+        <package android:name="com.kaon.orangecheckservice" />
+        <intent>
+            <action android:name="com.kaon.action.IOrangeCheckService" />
+        </intent>
     </queries>
 
     <application

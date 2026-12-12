@@ -12,8 +12,8 @@ android {
         applicationId = "es.davidparamo.zaptv"
         minSdk = 28
         targetSdk = 34
-        versionCode = 40
-        versionName = "0.9.0.4"
+        versionCode = 41
+        versionName = "0.9.1"
         // Sin código nativo: no hace falta abiFilters (el aparato es armeabi-v7a).
     }
 
@@ -46,6 +46,9 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     lint { abortOnError = false }
+    buildFeatures {
+        aidl = true
+    }
 }
 
 // Media3 (ExoPlayer) solo para los canales OTT (DASH/HLS/SS + Widevine), con la lógica del addon plugin.video.orange.spain.

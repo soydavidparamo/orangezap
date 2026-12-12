@@ -5,3 +5,6 @@
 -keepattributes SourceFile,LineNumberTable,*Annotation*,Signature,InnerClasses,EnclosingMethod
 
 -keep class org.lsposed.hiddenapibypass.** { *; }
+
+# 0.9.1: stubs AIDL del OrangeCheckService del KAON
+-keep class com.kaon.orangecheckservice.** { *; }

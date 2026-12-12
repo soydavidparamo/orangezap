@@ -192,7 +192,7 @@ class OttPlayer(context: Context, private val surface: android.view.View, privat
         io.execute {
             if (g != gen) return@execute
             try {
-                if (!OrangeAccount.deviceRegistered(c)) api.ensureDevice()
+                if (!Deco.isKaon && !OrangeAccount.deviceRegistered(c)) api.ensureDevice()
                 val pb = try { api.vodPlayback(videoId) } catch (e: OrangeException) {
                     if (e.message?.contains("ticket", true) != true) throw e
                     // Sin ticket: se pide bajo suscripción solo si el título está en un SVOD contratado
