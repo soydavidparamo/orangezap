@@ -1,5 +1,12 @@
 # OrangeZap · CHANGELOG
 
+## 0.9.2.1 (versionCode 46) — 12 dic 2026 · branch v092 · PARCIAL (primer paso de fidelidad al Figma)
+Medido contra el Figma (1920×1080 px = 960×540 dp, densidad 2,0 del Infinity: 1 dp = 2 px).
+- Botones de acción del banner (v092/Boton accion): relleno 14/16 dp (28/32 px), icono 16 dp (32 px), hueco 7 dp (14 px), texto 14 sp (28 px), alto 32 dp (64 px); icono solo = 46 dp (92 px) y con foco se expande con etiqueta con el mismo relleno. Antes: relleno 20 dp, icono 18 dp, texto 13 sp.
+- Ticker (Figma «Fin: parada 1,5 s y repite»): pausa de 1,5 s al cerrar cada vuelta (inicio 1,2 s ya estaba).
+- Barra de pausa: «N min por detrás del directo» se actualiza solo cada 5 s (en r911 se quedaba en «En directo» tras 65 s).
+- NO hecho todavía (ver informe): Reintentar VOD, M8 cabecera única PiP, «Ir al directo», HintKey, anillo M9, cola de avisos, márgenes 96/54 en todos los paneles, chips de día con scroll, etiquetas OTT/HD/«En directo» una a una.
+
 ## 0.9.2 (versionCode 45) — 12 dic 2026 · branch v092 (desde v091 0c6ee90)
 Interfaz validada por David en Figma «ZapTV – UI», página «Propuesta 0.9.2». Sin cambios de reproducción.
 

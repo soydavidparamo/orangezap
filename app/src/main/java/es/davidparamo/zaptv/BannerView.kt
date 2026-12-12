@@ -122,14 +122,14 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
     // 0.8.11 (David): sin degradado; los botones se cortan sin más en el borde de la fila
     private val btnScroll = android.widget.HorizontalScrollView(a)
     /** Figma 15:899 "Boton pastilla": solo estrella 32 px (16 dp), 112×64 px (56×32 dp); rellena si el canal es favorito. */
-    private val b0 = Ui.Pill(a, "", R.drawable.ic_star_outline)
-    private val bPip = Ui.Pill(a, "", R.drawable.ic_pip)
-    private val bAudio = Ui.Pill(a, "", R.drawable.ic_audio)
-    private val bSubs = Ui.Pill(a, "", R.drawable.ic_subs)
-    private val b1 = Ui.Pill(a, "Ficha", R.drawable.ic_info)
-    private val b2 = Ui.Pill(a, "Desde el principio", R.drawable.ic_restart)
-    private val b3 = Ui.Pill(a, "Grabar", R.drawable.ic_record)
-    private val b4 = Ui.Pill(a, "Últimos 7 días", R.drawable.ic_history)
+    private val b0 = Ui.Pill(a, "", R.drawable.ic_star_outline, iconSizeDp = 16)
+    private val bPip = Ui.Pill(a, "", R.drawable.ic_pip, iconSizeDp = 16)
+    private val bAudio = Ui.Pill(a, "", R.drawable.ic_audio, iconSizeDp = 16)
+    private val bSubs = Ui.Pill(a, "", R.drawable.ic_subs, iconSizeDp = 16)
+    private val b1 = Ui.Pill(a, "Ficha", R.drawable.ic_info, iconSizeDp = 16)
+    private val b2 = Ui.Pill(a, "Desde el principio", R.drawable.ic_restart, iconSizeDp = 16)
+    private val b3 = Ui.Pill(a, "Grabar", R.drawable.ic_record, iconSizeDp = 16)
+    private val b4 = Ui.Pill(a, "Últimos 7 días", R.drawable.ic_history, iconSizeDp = 16)
     private val box = LinearLayout(a)
     private lateinit var col: LinearLayout
     private var lastShowAt = 0L
@@ -218,15 +218,15 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
         // no caben en todos los anchos, así que la fila va en un desplazamiento horizontal que sigue al foco.
         listOf(b0, bPip, bAudio, bSubs).forEachIndexed { i, b ->
             b.isFocusable = false
-            b.setPadding(0, 0, 0, 0)
-            b.minWidth = a.dp(48); b.minimumWidth = a.dp(48)
+            b.setPadding(a.dp(14), 0, a.dp(16), 0) // 0.9.2.1: Figma v092/Boton accion: 28/32 px = 14/16 dp, icono 16 dp, hueco 7 dp
+            b.compoundDrawablePadding = 0
             // 0.9.2 (#3): solo icono en reposo; con foco se expande con su etiqueta
             b.focusLabel = when (b) { b0 -> "Favorito"; bPip -> "Ver en PiP"; bAudio -> "Audio"; else -> "Subtítulos" }
-            buttons.addView(b, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, a.dp(32)).apply { if (i > 0) leftMargin = a.dp(10) })
+            buttons.addView(b, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, a.dp(32)).apply { if (i > 0) leftMargin = a.dp(10) }) // Figma: hueco 20 px = 10 dp
         }
         listOf(b1, b2, b4, b3).forEach { b ->
             b.isFocusable = false
-            b.textSize = 13f; b.setPadding(a.dp(16), 0, a.dp(16), 0)
+            b.textSize = 14f; b.setPadding(a.dp(14), 0, a.dp(16), 0); b.compoundDrawablePadding = a.dp(7) // 0.9.2.1: Figma 28 px = 14 sp, relleno 14/16 dp
             buttons.addView(b, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, a.dp(32)).apply { leftMargin = a.dp(10) })
         }
         bPip.onPress { cur?.let { actions?.pip(it) } }

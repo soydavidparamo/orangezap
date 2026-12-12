@@ -183,7 +183,7 @@ class TickerText(c: Context) : TextView(c) {
         val dt = if (last == 0L) 0f else (now - last) / 1000f
         last = now
         shift += SPEED * dt
-        if (shift >= loop) { shift = 0f; holdUntil = now + START_PAUSE_MS }
+        if (shift >= loop) { shift = 0f; holdUntil = now + END_PAUSE_MS } // 0.9.2.1 (Figma «Fin: parada 1,5 s y repite»)
         // solo esta vista, no el padre (FullRedrawFrame no debe enterarse como árbol completo)
         invalidate(paddingLeft, 0, (width - paddingRight).coerceAtLeast(paddingLeft), height)
     }
@@ -234,5 +234,6 @@ class TickerText(c: Context) : TextView(c) {
         private const val SPEED = 48f // px/s a densidad 2 ≈ 24 dp/s, leíble en tele
         private const val GAP_DP = 48f
         private const val START_PAUSE_MS = 1200L
+        private const val END_PAUSE_MS = 1500L
     }
 }

@@ -64,7 +64,21 @@ class LiveShiftView(c: Context, private val vod: Boolean = false) : FrameLayout(
     /** 0.8.23: setText solo si cambia (un setText igual también pide layout en vistas WRAP_CONTENT). */
     private fun TextView.put(s: String) { if (text.toString() != s) text = s }
 
+    private var lastLcn: Int? = null; private var lastName = ""; private var lastWall = 0L; private var boundAt = 0L
+    private val lagTick = object : Runnable {
+        override fun run() { // 0.9.2.1: «N min por detrás» se actualiza solo con la pausa (r911: se quedaba en «En directo»)
+            if (!isAttachedToWindow || visibility != VISIBLE || vod || lastWall == 0L) return
+            val behind = ((System.currentTimeMillis() - lastWall) / 60_000L).toInt()
+            val lag = if (behind >= 1) " · $behind min por detrás del directo" else " · En directo"
+            chan.put((if (lastLcn != null) "$lastLcn · $lastName" else lastName) + lag)
+            postDelayed(this, 5000)
+        }
+    }
+    override fun onDetachedFromWindow() { removeCallbacks(lagTick); super.onDetachedFromWindow() }
+
     fun bind(lcn: Int?, channelName: String, programTitle: String, startMs: Long, endMs: Long, wallMs: Long) {
+        lastLcn = lcn; lastName = channelName; lastWall = wallMs; boundAt = System.currentTimeMillis()
+        removeCallbacks(lagTick); postDelayed(lagTick, 5000)
         // 0.9.2 (Pausa): cuánto vas por detrás del directo, siempre a la vista
         val behind = ((System.currentTimeMillis() - wallMs) / 60_000L).toInt()
         val lag = if (behind >= 1) " · $behind min por detrás del directo" else " · En directo"

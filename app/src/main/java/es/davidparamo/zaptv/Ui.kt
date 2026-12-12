@@ -273,8 +273,8 @@ object Ui {
             val fl = focusLabel
             if (fl != null) {
                 iconOnly = !focused
-                compoundDrawablePadding = if (focused) context.dp(8) else 0
-                setPadding(if (focused) context.dp(16) else 0, 0, if (focused) context.dp(16) else 0, 0)
+                compoundDrawablePadding = if (focused) context.dp(7) else 0
+                setPadding(context.dp(14), 0, context.dp(16), 0) // 0.9.2.1: Figma 28/32 px, igual en reposo y con foco
                 text = if (focused) fl else ""
                 setIcon(focused)
                 return
