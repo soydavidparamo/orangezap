@@ -280,13 +280,11 @@ object Ui {
                 return
             }
             if (!requiresAccount) { if (text.toString() != baseLabel) text = baseLabel; return }
-            val sb = android.text.SpannableStringBuilder(baseLabel).append("   ")
-            val lock = icon(context, R.drawable.ic_lock, 12, if (focused) 0xFF3A3D4A.toInt() else TEXT_DIM)
-            if (lock != null) { val st = sb.length; sb.append(" "); sb.setSpan(android.text.style.ImageSpan(lock, android.text.style.DynamicDrawableSpan.ALIGN_CENTER), st, st + 1, 0) }
+            // 0.9.2.1: chip «Requiere cuenta» del Figma (negro 80 %, candado 20 px, Bold 24 px, 10/12/4 px, píldora)
+            val sb = android.text.SpannableStringBuilder(baseLabel).append("  ")
             val st = sb.length
-            sb.append(" Requiere cuenta")
-            sb.setSpan(android.text.style.RelativeSizeSpan(0.86f), st, sb.length, 0)
-            sb.setSpan(android.text.style.ForegroundColorSpan(if (focused) 0xFF3A3D4A.toInt() else TEXT_DIM), st, sb.length, 0)
+            sb.append("Requiere cuenta")
+            sb.setSpan(AccountChipSpan(context), st, sb.length, 0)
             text = sb
         }
 
@@ -481,5 +479,25 @@ open class FullRedrawFrame(c: android.content.Context) : android.widget.FrameLay
         // en cada fotograma saturaba el hilo principal y el compositor (PiP colgado, OSD VOD congelado).
         if (target is TickerText) return
         if (!inFull) { inFull = true; try { invalidate() } finally { inFull = false } }
+    }
+}
+
+/** 0.9.2.1: chip «Requiere cuenta» dentro de un botón (Figma v092/Boton accion · Requiere cuenta). */
+class AccountChipSpan(private val c: Context) : android.text.style.ReplacementSpan() {
+    private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Ui.font(c, true); textSize = V092.pxf(c, 24f) * c.resources.configuration.fontScale; color = V092.TEXT
+    }
+    private val bg = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = V092.BLACK80 }
+    private val lock = c.getDrawable(R.drawable.ic_lock)?.mutate()?.apply { setTint(V092.TEXT) }
+    private fun w(text: CharSequence, s: Int, e: Int) = V092.pxf(c, 10f + 20f + 6f + 12f) + p.measureText(text, s, e)
+    override fun getSize(paint: android.graphics.Paint, text: CharSequence, start: Int, end: Int, fm: android.graphics.Paint.FontMetricsInt?): Int = w(text, start, end).toInt()
+    override fun draw(canvas: android.graphics.Canvas, text: CharSequence, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: android.graphics.Paint) {
+        val h = V092.pxf(c, 4f) * 2 + (p.descent() - p.ascent())
+        val cy = (top + bottom) / 2f
+        val r = android.graphics.RectF(x, cy - h / 2, x + w(text, start, end), cy + h / 2)
+        canvas.drawRoundRect(r, h / 2, h / 2, bg)
+        val ls = V092.px(c, 20f); val lx = (x + V092.pxf(c, 10f)).toInt()
+        lock?.setBounds(lx, (cy - ls / 2).toInt(), lx + ls, (cy + ls / 2).toInt()); lock?.draw(canvas)
+        canvas.drawText(text, start, end, lx + ls + V092.pxf(c, 6f), cy - (p.ascent() + p.descent()) / 2, p)
     }
 }

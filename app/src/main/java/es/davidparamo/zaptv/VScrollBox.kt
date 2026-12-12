@@ -43,6 +43,7 @@ class VScrollBox(c: Context, private val lines: Int, val text: TextView) : Frame
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         text.layout(paddingLeft, paddingTop, paddingLeft + text.measuredWidth, paddingTop + text.measuredHeight)
+        clipBounds = android.graphics.Rect(0, 0, r - l, b - t) // B44: la sinopsis desplazada nunca se pinta fuera de su caja
         if (changed) restart()
     }
 
@@ -51,26 +52,28 @@ class VScrollBox(c: Context, private val lines: Int, val text: TextView) : Frame
     fun restart() {
         text.translationY = 0f
         cycleStart = SystemClock.uptimeMillis()
-        if (!running) { running = true; postOnAnimation(tick) }
+        removeCallbacks(tick); running = true; post(tick)
     }
 
+    /**
+     * B41 (0.9.2.1): barato en reposo. Solo se pide un fotograma (postOnAnimation) mientras el texto se desplaza; en las
+     * pausas (2 s al principio, 3 s al final), oculto o sin desbordar, se programa una única llamada diferida (o ninguna).
+     */
     private val tick = object : Runnable {
         override fun run() {
             if (!isAttachedToWindow) { running = false; return }
             val ov = overflow()
             if (ov <= 0) { text.translationY = 0f; running = false; return }
             val e = SystemClock.uptimeMillis() - cycleStart
-            if (visibility != View.VISIBLE || e < START_PAUSE_MS) text.translationY = 0f
-            else {
-                val px = (e - START_PAUSE_MS) / 1000f * speedPx
-                if (px < ov) text.translationY = -px
-                else {
-                    text.translationY = -ov.toFloat()
-                    val endAt = START_PAUSE_MS + (ov / speedPx * 1000f).toLong()
-                    if (e > endAt + END_HOLD_MS) { cycleStart = SystemClock.uptimeMillis(); text.translationY = 0f }
-                }
-            }
-            postOnAnimation(this)
+            if (visibility != View.VISIBLE || !isShown) { text.translationY = 0f; cycleStart = SystemClock.uptimeMillis(); postDelayed(this, 500); return }
+            if (e < START_PAUSE_MS) { text.translationY = 0f; postDelayed(this, START_PAUSE_MS - e); return }
+            val px = (e - START_PAUSE_MS) / 1000f * speedPx
+            if (px < ov) { text.translationY = -px; postOnAnimation(this); return }
+            text.translationY = -ov.toFloat()
+            val endAt = START_PAUSE_MS + (ov / speedPx * 1000f).toLong() + END_HOLD_MS
+            if (e < endAt) { postDelayed(this, endAt - e); return }
+            cycleStart = SystemClock.uptimeMillis(); text.translationY = 0f
+            postDelayed(this, START_PAUSE_MS)
         }
     }
 

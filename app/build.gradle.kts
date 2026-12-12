@@ -1,6 +1,7 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("app.cash.paparazzi")
 }
 
 android {
@@ -12,7 +13,7 @@ android {
         applicationId = "es.davidparamo.zaptv"
         minSdk = 28
         targetSdk = 34
-        versionCode = 46
+        versionCode = 47
         versionName = "0.9.2.1"
         // Sin código nativo: no hace falta abiFilters (el aparato es armeabi-v7a).
     }
@@ -61,4 +62,5 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-smoothstreaming:$media3")
     // API ocultas (SurfaceControl/SurfaceView.setCornerRadius) para recortar el vídeo del PiP: LSPosed HiddenApiBypass 4.3 (Apache-2.0)
     implementation(files("libs/hiddenapibypass-4.3.aar"))
+    testImplementation("junit:junit:4.13.2")
 }

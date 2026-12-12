@@ -260,7 +260,7 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
     private fun scheduleFold() { removeCallbacks(toFolded); postDelayed(toFolded, S.ANIM_MS + S.T_HOLD) }
 
     /** 0.9.2 (#15/M7): la espera larga del PiP lo dice (antes «Cargando…» indefinido). */
-    private val slowVeil = Runnable { if (veil.visibility == VISIBLE) veil.text = "Sigue cargando…\nPuede que este canal no pueda ir en el PiP a la vez que el principal" }
+    private val slowVeil = Runnable { if (veil.visibility == VISIBLE) veil.text = "Sigue cargando…\nPuede que este canal no pueda ir en el PiP con el canal principal en grande." /* 0.9.2.1: copia Figma D1 */ }
 
     fun setLoading(on: Boolean) {
         veil.animate().cancel()

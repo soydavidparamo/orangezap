@@ -48,6 +48,16 @@ object ActiveStates {
         val su = if (ch != null && act != null) act.subsBadge(ch) else null
         subs.setActive(if (su != null) R.drawable.ic_subs_filled else R.drawable.ic_subs, su)
     }
+    /** 0.9.2.1 (B44): lo mismo para los ActionButton v092 de la ficha de la guía (estado = icono relleno; insignia en la descripción). */
+    fun apply(act: BannerActions?, ch: Channel?, pip: ActionButton, audio: ActionButton, subs: ActionButton) {
+        val on = ch != null && act != null && act.pipActive(ch)
+        pip.setIconRes(if (on) R.drawable.ic_pip_filled else R.drawable.ic_pip)
+        val au = if (ch != null && act != null) act.audioBadge(ch) else null
+        audio.contentDescription = "Audio" + (au?.let { " · $it" } ?: "")
+        val su = if (ch != null && act != null) act.subsBadge(ch) else null
+        subs.setIconRes(if (su != null) R.drawable.ic_subs_filled else R.drawable.ic_subs)
+        subs.contentDescription = "Subtítulos" + (su?.let { " · $it" } ?: "")
+    }
 }
 
 /** Miniatura de canal no enfocable para la columna vertical del banner (se reutiliza: [bind]). */
@@ -92,6 +102,7 @@ class LogoTile(c: Context, private val wDp: Int, private val hDp: Int, focused: 
  * o verde); sobre Orange (OverlayController) se muestra sin atajos.
  */
 class BannerView(private val a: Context, private val actions: BannerActions? = null) : FrameLayout(a), TopBound {
+    private companion object { var hintShows = 0 }
     private val ui = Handler(Looper.getMainLooper())
     private val tiles = listOf(LogoTile(a, 56, 48, false), LogoTile(a, 56, 48, false), LogoTile(a, 56, 48, false))  // encima (lejano→cercano)
     private val focusTile = LogoTile(a, 109, 61, true)
@@ -104,14 +115,14 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
      * horario. Inter Regular 12 sp (24 px), #D5D8E4. Si no cabe se desplaza en bucle (TickerText, tipo Bloomberg); al
      * ocultarse el banner vuelve al principio. Sin sinopsis la línea se oculta y el banner queda como antes.
      */
-    private val descLine = Ui.text(a, "", 12f, Ui.TEXT_SOFT).apply {
+    private val descLine = Ui.text(a, "", 12f, V092.W80).apply { // 0.9.2.1: Figma blanco 80 %
         maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; visibility = GONE
     }
     private var descKey: String? = null
-    private val tStart = Ui.text(a, "", 13f, Ui.TEXT_DIM)
-    private val tEnd = Ui.text(a, "", 13f, Ui.TEXT_DIM)
+    private val tStart = Ui.text(a, "", 14f, Ui.TEXT, true) // 0.9.2.1: Figma Bold 28 px principal
+    private val tEnd = Ui.text(a, "", 14f, Ui.TEXT, true)
     private val bar = Ui.Progress(a, 3)
-    private val next = Ui.text(a, "", 13f, Ui.TEXT_DIM).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+    private val next = Ui.text(a, "", 12f, Ui.TEXT_DIM) /* Figma Regular 24 px tenue */.apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
     private val synLabel = Ui.text(a, "Sinopsis", 12f, Ui.TEXT_DIM)
     private val synText = Ui.text(a, "", 14f, Ui.TEXT_SOFT, true).apply { maxLines = 4; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.15f) }
     private val synTitle = Ui.text(a, "", 22f, Ui.TEXT, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, 0, 0, a.dp(4)) }
@@ -121,6 +132,7 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
     private val buttons = LinearLayout(a)
     // 0.8.11 (David): sin degradado; los botones se cortan sin más en el borde de la fila
     private val btnScroll = android.widget.HorizontalScrollView(a)
+    private val hintRow = KeyHint.row(a, 36f, "▲ ▼" to "Canal", "◀ ▶" to "Acciones", "OK" to "Elegir", "Atrás" to "Cerrar")
     /** Figma 15:899 "Boton pastilla": solo estrella 32 px (16 dp), 112×64 px (56×32 dp); rellena si el canal es favorito. */
     private val b0 = Ui.Pill(a, "", R.drawable.ic_star_outline, iconSizeDp = 16)
     private val bPip = Ui.Pill(a, "", R.drawable.ic_pip, iconSizeDp = 16)
@@ -178,7 +190,7 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
 
     init {
         background = DitherGradient(intArrayOf(Color.TRANSPARENT, 0xCC000000.toInt(), 0xF0000000.toInt()))
-        setPadding(a.dp(48), a.dp(56), a.dp(48), a.dp(24))
+        setPadding(V092.px(a, 96f), a.dp(56), V092.px(a, 96f), V092.px(a, 1080f - 958f)) // 0.9.2.1: Figma, las pistas acaban en y=958
         clipChildren = false; clipToPadding = false
         // columna de canales
         // 0.8.11b (fotos de David): el canal de debajo del seleccionado se pintaba a la altura de la fila de botones y
@@ -203,7 +215,7 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
             addView(descLine, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             addView(timeRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(8) })
             addView(next, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(6) })
-        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = a.dp(10) })
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = V092.px(a, 36f) }) // Figma: 36 px entre imagen y textos
         timeRow.orientation = LinearLayout.HORIZONTAL; timeRow.gravity = Gravity.CENTER_VERTICAL
         timeRow.addView(tStart)
         timeRow.addView(bar, LinearLayout.LayoutParams(0, a.dp(3), 1f).apply { setMargins(a.dp(10), 0, a.dp(10), 0) })
@@ -259,7 +271,14 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
         buttons.setPadding(a.dp(6), a.dp(16), a.dp(24), a.dp(16)); buttons.clipChildren = false; buttons.clipToPadding = false
         btnScroll.isFocusable = false; btnScroll.descendantFocusability = FOCUS_AFTER_DESCENDANTS
         btnScroll.addView(buttons, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
-        box.addView(btnScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(6) - a.dp(10); bottomMargin = -a.dp(8); leftMargin = -a.dp(6) })
+        // 0.9.2.1 (Figma 256-344): «Acciones (scroll horizontal con peek)» con fundido de 160 px a la derecha
+        val actionsFrame = FrameLayout(a).apply { clipChildren = false; clipToPadding = false }
+        actionsFrame.addView(btnScroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        actionsFrame.addView(View(a).apply { background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0x000B0C12, 0xFF0B0C12.toInt())) },
+            LayoutParams(V092.px(a, 160f), LayoutParams.MATCH_PARENT, Gravity.END))
+        box.addView(actionsFrame, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(6) - a.dp(10); bottomMargin = -a.dp(8); leftMargin = -a.dp(6) })
+        // «Pistas (1.ª vez por sesión, M11)»: ▲ ▼ Canal · ◀ ▶ Acciones · OK Elegir · Atrás Cerrar (hueco 36 px)
+        box.addView(hintRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, V092.px(a, 100f)).apply { topMargin = V092.px(a, 22f) - a.dp(8) })
         val rowAll = LinearLayout(a).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM; clipChildren = false; clipToPadding = false
             addView(col, LinearLayout.LayoutParams(a.dp(112), LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = a.dp(48) })
@@ -270,6 +289,8 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
     }
 
     fun setChannels(list: List<Channel>) { channels = list }
+    /** Vista previa: foco en el botón [i] de la fila (0 = estrella, 1 = PiP…). */
+    fun focusButtonForPreview(i: Int) { allButtons.forEach { it.isFocusable = true }; allButtons.getOrNull(i)?.requestFocus() }
 
 
     /** PiP o pistas cambiadas: estados activos al día sin redibujar el banner. */
@@ -285,7 +306,9 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
         return listOf(at(i + 3), at(i + 2), at(i + 1), at(i - 1)) // arriba: canales superiores (tecla Arriba)
     }
 
-    fun show(ch: Channel, autoHideMs: Long = 4500) {
+    /** [epg]/[nbOverride]: datos de vista previa (render JVM de comparación con el Figma); en la app, null. */
+    fun show(ch: Channel, autoHideMs: Long = 4500, epg: Pair<Program?, Program?>? = null, nbOverride: List<Channel?>? = null) {
+        hintRow.visibility = if (hintShows++ < 3) VISIBLE else INVISIBLE // M11: pistas las 3 primeras veces por sesión
         this.autoHideMs = autoHideMs
         val t = ++token
         val prev = cur
@@ -296,14 +319,14 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
         lastShowAt = nowMs
         if (changed && synopsis) showNormal()
         head.text = (ch.lcn?.let { "$it · " } ?: "") + ch.name
-        val (p0, nx0) = EpgStore.nowNext(a, ch.id)
+        val (p0, nx0) = epg ?: EpgStore.nowNext(a, ch.id)
         val cu = catchup?.takeIf { it.first == ch.id }?.second
         val p = cu ?: p0
         val nx = if (cu != null) null else nx0
         val prog = if (cu != null) catchupProgress?.invoke() ?: 0f else Ui.progressOf(p)
         now = p
         focusTile.bind(ch)
-        val nb = neighbours(ch)
+        val nb = nbOverride ?: neighbours(ch)
         tiles.forEachIndexed { i, tl -> tl.bind(nb[i]) }
         below.bind(nb[3])
         if (p == null) {
@@ -499,27 +522,27 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
  * desaparece con un fundido de 120 ms en cuanto hay imagen (STATE_READY, isPlaying, primer fotograma o
  * onVideoAvailable, lo que llegue antes). Los demás avisos se borran solos; los fijos (sin derechos…) quedan.
  */
-class StatusPill(c: Context) : android.widget.TextView(c) {
+class StatusPill(c: Context) : FrameLayout(c) {
+    // 0.9.2.1: v092/Aviso del Figma (258-674): píldora 100 px, fondo aviso, icono 28 px (carga / info / error), Bold 24 px.
+    // Un solo aviso a la vez (cola de prioridad: fijo > carga > info), arriba a la derecha dentro de la zona segura 96/54.
     private val ui = Handler(Looper.getMainLooper())
+    private val av = AvisoView(c)
     private var sticky = false
     private var isLoading = false
+    private var current = ""
     private val clear = Runnable { fadeOut() }
     /** 0.9.2 (M7): la espera larga cambia el texto y dice cómo salir. */
     private val slow = Runnable { if (isLoading && visibility == VISIBLE) show("Sigue cargando… · Atrás para cancelar", autoClearMs = 14_000, loading = true) }
     private var pendingShow: Runnable? = null
 
     init {
-        textSize = 12f // 0.9.2 (#4/M12): 11 → 12 sp
-        typeface = Ui.font(c, true)
-        fontFeatureSettings = Ui.TNUM
-        includeFontPadding = false
-        setTextColor(Color.WHITE)
-        setPadding(c.dp(14), c.dp(7), c.dp(14), c.dp(7))
-        background = Ui.rounded(Ui.NOTICE_BG, Ui.PILL) // 0.9.2: fondo del sistema de avisos (antes negro 70 %)
-        maxWidth = c.dp(420)
-        maxLines = 2
-        elevation = c.dpf(4f)
+        addView(av, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         visibility = GONE
+    }
+
+    private fun apply(msg: String) {
+        current = msg
+        av.set(if (sticky) AvisoView.Kind.FIXED else if (isLoading) AvisoView.Kind.LOADING else AvisoView.Kind.INFO, msg)
     }
 
     fun show(msg: String?, sticky: Boolean = false, autoClearMs: Long = 0, loading: Boolean = false) {
@@ -531,22 +554,22 @@ class StatusPill(c: Context) : android.widget.TextView(c) {
         isLoading = loading
         val r = Runnable {
             pendingShow = null
-            if (visibility == VISIBLE && alpha >= 1f && text.toString() != msg) {
-                // cambio de texto con fundido cruzado corto (sin saltos de bloque)
+            if (visibility == VISIBLE && alpha >= 1f && current != msg) {
                 animate().cancel()
-                animate().alpha(0f).setStartDelay(0).setDuration(70).withEndAction { text = msg; animate().alpha(1f).setDuration(110).start() }.start()
+                animate().alpha(0f).setStartDelay(0).setDuration(V092.FOCUS_OUT_MS).withEndAction { apply(msg); animate().alpha(1f).setDuration(V092.FOCUS_IN_MS).setInterpolator(Ui.FOSI).start() }.start()
                 return@Runnable
             }
-            text = msg
+            apply(msg)
             if (visibility != VISIBLE || alpha < 1f) {
-                animate().cancel(); visibility = VISIBLE; alpha = 0f; translationY = -context.dpf(4f)
-                animate().alpha(1f).translationY(0f).setDuration(120).start()
+                animate().cancel(); visibility = VISIBLE; alpha = 0f; translationY = -V092.pxf(context, 8f)
+                animate().alpha(1f).translationY(0f).setDuration(V092.FOCUS_IN_MS).setInterpolator(Ui.FOSI).start()
             }
         }
         if (loading && visibility != VISIBLE) { pendingShow = r; ui.postDelayed(r, 600) } else r.run()
         ui.removeCallbacks(slow)
-        if (loading && msg.startsWith("Cargando")) ui.postDelayed(slow, 4600) // 0.9.2 (M7/M12): a los ≈ 8 s desde la sintonía
-        val auto = when { sticky -> 0L; autoClearMs > 0 -> autoClearMs; loading -> 20_000L; else -> 3500L }
+        if (loading && msg.startsWith("Cargando")) ui.postDelayed(slow, 4600) // Figma M10: «Sigue cargando…» a los 8 s
+        // Figma M10: informativo 4,5 s; carga hasta 20 s; error fijo hasta acción
+        val auto = when { sticky -> 0L; autoClearMs > 0 -> autoClearMs; loading -> 20_000L; else -> 4500L }
         if (auto > 0) ui.postDelayed(clear, auto)
     }
 
@@ -560,7 +583,7 @@ class StatusPill(c: Context) : android.widget.TextView(c) {
     private fun fadeOut() {
         if (visibility != VISIBLE) return
         animate().cancel()
-        animate().alpha(0f).setDuration(120).withEndAction { visibility = GONE }.start()
+        animate().alpha(0f).setDuration(V092.FOCUS_OUT_MS).withEndAction { visibility = GONE }.start()
     }
 
     fun release() = ui.removeCallbacksAndMessages(null)

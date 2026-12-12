@@ -62,9 +62,10 @@ class ZapBarView(
         set(v) { field = v; rows.forEach { it.second.liveId = v } }
 
     private var pillRow: LinearLayout? = null
+    private val sectionTitle = V092.t(context, "", 30f, V092.TEXT, true)
     init {
         background = DitherGradient(intArrayOf(Color.TRANSPARENT, 0xD8000000.toInt(), 0xD8000000.toInt(), 0xF805060A.toInt()))
-        content.setPadding(context.dp(SAFE_DP), context.dp(topPadDp), context.dp(SAFE_DP), context.dp(24))
+        content.setPadding(context.dp(SAFE_DP), context.dp(topPadDp), context.dp(SAFE_DP), V092.px(context, V092.SAFE_Y)) // 0.9.2.1: zona segura 96/54
         addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         isFocusable = false
         clipChildren = false
@@ -86,16 +87,19 @@ class ZapBarView(
         val hint = statusLine ?: if (Zapper.orangeInstalled(c)) (if (onBack != null) "◀ ▶ elegir · OK abrir · Atrás dos veces salir" else "◀ ▶ elegir · OK cambiar · Atrás cerrar")
         else "No se encuentra com.orange.es.stb en este aparato"
         // Cabecera: marca OrangeZap (Figma 42-445) + nombre + ayuda
+        // 0.9.2.1 (Figma 1.1 Inicio 257-521): cabecera = lockup OrangeZap (58 px de alto) · hueco · pistas de tecla
+        // (◀ ▶ Elegir · OK Cambiar · Atrás Cerrar, hueco 16 px); 24 px entre bloques
         content.addView(LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.BOTTOM
-            addView(android.widget.ImageView(c).apply { setImageResource(R.drawable.ic_orangezap_mark) }, LinearLayout.LayoutParams(c.dp(25), c.dp(25)).apply { bottomMargin = c.dp(2) })
-            addView(Ui.spacer(c, c.dp(14), 1))
-            addView(Ui.text(c, "OrangeZap", 24f, Ui.TEXT, true))
-            addView(Ui.spacer(c, c.dp(14), 1))
-            addView(Ui.text(c, hint, 13f, Ui.TEXT_SOFT).apply { setPadding(0, 0, 0, c.dp(3)) }) // 0.9.2 (#4): pista más legible
-        })
-        content.addView(Ui.spacer(c, 1, c.dp(14)))
+            gravity = Gravity.CENTER_VERTICAL
+            addView(android.widget.ImageView(c).apply { setImageResource(R.drawable.ic_orangezap_mark) }, LinearLayout.LayoutParams(V092.px(c, 58f), V092.px(c, 58f)))
+            addView(Ui.spacer(c, V092.px(c, 22f), 1))
+            addView(V092.t(c, "OrangeZap", 52f, Ui.TEXT, true))
+            addView(View(c), LinearLayout.LayoutParams(0, 1, 1f))
+            if (statusLine != null || !Zapper.orangeInstalled(c)) addView(V092.t(c, hint, 24f, V092.DIM))
+            else addView(KeyHint.row(c, 16f, "◀ ▶" to "Elegir", "OK" to (if (onBack != null) "Abrir" else "Cambiar"), "Atrás" to "Cerrar"))
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V092.px(c, 100f)))
+        content.addView(Ui.spacer(c, 1, V092.px(c, 24f) - c.dp(8)))
 
         val all = ChannelStore.load(c).filter { it.usable }.sortedBy { it.lcn ?: Int.MAX_VALUE }
         val list = ArrayList<Tab>()
@@ -119,9 +123,12 @@ class ZapBarView(
         for (t in tabs) {
             // 0.8.23: tamaño del Figma 49:402 (px/2): alto 66 px = 33 dp, relleno 40/16 px = 20/8 dp, icono 32 px = 16 dp,
             // hueco icono-texto 4 px = 2 dp (8 px = 4 dp en Recientes), texto Inter Bold 28 px = 14 sp, 8 px = 4 dp entre pestañas
-            val p = Ui.Pill(c, t.label, t.icon, iconSizeDp = 16).apply {
-                minHeight = c.dp(33); minimumHeight = c.dp(33); setPadding(c.dp(20), c.dp(8), c.dp(20), c.dp(8))
-                compoundDrawablePadding = c.dp(if (t.key == 'R') 4 else 2)
+            // 0.9.2.1 (Figma v092/Chip): solo texto Bold 28 px, relleno 28 px a los lados y 12/8 px arriba/abajo, indicador
+            // naranja 40×5 px bajo el texto si está seleccionada; 16 px entre pestañas
+            val p = Ui.Pill(c, t.label).apply {
+                minHeight = V092.px(c, 64f); minimumHeight = V092.px(c, 64f)
+                setPadding(V092.px(c, 28f), V092.px(c, 12f), V092.px(c, 28f), V092.px(c, 8f + 11f))
+                setTextColor(V092.W80)
             }
             val prev = p.onFocusChangeListener
             p.setOnFocusChangeListener { v, f ->
@@ -130,14 +137,16 @@ class ZapBarView(
                 if (f && t.list != null && t.key != curTab) { pendingKey = t.key; handler.removeCallbacks(selectPending); handler.postDelayed(selectPending, 160) }
             }
             p.onPress { if (t.action != null) t.action.invoke() else { handler.removeCallbacks(selectPending); selectTab(t.key, focusRow = true) } }
-            tabRow.addView(p, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = c.dp(4) })
+            tabRow.addView(p, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = V092.px(c, 16f) })
             tabPills += t to p
         }
         pillRow = tabRow
         content.addView(android.widget.HorizontalScrollView(c).apply {
             isHorizontalScrollBarEnabled = false; isFocusable = false; clipChildren = false; clipToPadding = false; overScrollMode = OVER_SCROLL_NEVER
             addView(tabRow)
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = -c.dp(8); bottomMargin = c.dp(6) })
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = -c.dp(8); bottomMargin = V092.px(c, 24f) - c.dp(8) })
+        // título de sección (Figma: «Recientes», Bold 30 px)
+        content.addView(sectionTitle, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         firstFocus = tabPills.firstOrNull()?.second
 
         (rowHost.parent as? android.view.ViewGroup)?.removeView(rowHost)
@@ -156,6 +165,7 @@ class ZapBarView(
         pendingKey = ' '
         if (key != curTab) {
             curTab = key
+            sectionTitle.text = t.label
             tabPills.forEach { (tb, p) -> p.selectedTab = tb.key == key }
             val chs = t.list!!.invoke()
             rowHost.removeAllViews()

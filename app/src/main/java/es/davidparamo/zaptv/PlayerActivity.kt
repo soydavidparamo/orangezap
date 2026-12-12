@@ -253,12 +253,14 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         root.addView(clockBox, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply { topMargin = dp(28) })
         placeClock()
         status = StatusPill(this)
-        root.addView(status, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(0, dp(28), dp(40), 0) })
+        root.addView(status, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(0, V092.px(this@PlayerActivity, V092.SAFE_Y), V092.px(this@PlayerActivity, V092.SAFE_X), 0) }) // 0.9.2.1: Figma 258-674
         seekOsd = SeekOsd(this)
         seekOsd.compactWhen = { u7d == null } // 0.8.13: en directo, solo la pastilla del Figma 28-1002
         // 0.8.14: diferido en directo con el marco del Figma 28-933 (358 px anclado abajo, sobresale 24 px = 12 dp)
         liveShiftView = LiveShiftView(this)
-        root.addView(liveShiftView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(179), Gravity.BOTTOM).apply { bottomMargin = -dp(12) })
+        root.addView(liveShiftView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)) // 0.9.2.1: Figma 261-822 (zona segura 96/54 dentro)
+        liveShiftView.goLive.onPress { goLive() }
+        liveShiftView.fromStart.onPress { channels.getOrNull(idx)?.let { ch -> (shiftProg ?: programAt(ch, liveWall())).let { seekToStart(it.startMs) } } }
         root.addView(seekOsd, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(72) })
         // la pastilla de velocidad/posición nunca tapa la miniguía, la barra o el banner: se coloca por encima
         root.viewTreeObserver.addOnGlobalLayoutListener { liftOsd() }
@@ -801,15 +803,16 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         curtain.message("Este canal no está en tu suscripción")
         if (panel != null || isFinishing) return
         val here = idx
-        val v = ConfirmView(this, "Este canal no está en tu suscripción",
-            (ch.lcn?.let { "$it · " } ?: "") + ch.name + " no entra en tu oferta de Orange TV.",
-            "Siguiente canal", R.drawable.ic_skip_next,
-            onYes = { closePanel(); if (idx == here) zapTo(here + 1) },
-            onNo = { closePanel(); if (idx == here && prevIdx >= 0 && prevIdx != here) zapTo(prevIdx) },
-            no = "Volver", noIcon = R.drawable.ic_back, focusYes = true, titleIcon = R.drawable.ic_lock)
+        val prev = channels.getOrNull(prevIdx)?.takeIf { prevIdx >= 0 && prevIdx != here }
+        // 0.9.2.1: Figma 6.4 «Canal no incluido: error con salida» (patrón de error a pantalla completa)
+        val v = ErrorPanel(this, "Este canal no está en tu suscripción",
+            "Tu oferta de Orange no incluye ${ch.name}. Puedes seguir zapeando o verlo en la app de Orange TV si lo tienes contratado allí.",
+            "CH + / − sigue funcionando", onBack = { closePanel(); if (idx == here && prev != null) zapTo(prevIdx) })
+        v.action("Siguiente canal", R.drawable.ic_skip_next) { closePanel(); if (idx == here) zapTo(here + 1) }
+        v.action("Abrir en Orange TV", R.drawable.ic_open) { if (Zapper.openOrange(this)) finish() }
+        if (prev != null) v.action("Volver a ${prev.name}", R.drawable.ic_back) { closePanel(); if (idx == here) zapTo(prevIdx) }
         v.tag = TAG_NOT_INCLUDED
         addPanel(v, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        v.enter()
         Log.i(KEY, "no incluido: ${ch.id} ${ch.name} -> aviso con acción")
     }
 
@@ -918,7 +921,10 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             // 0.8.9b: en U7D, IZQ./DER./ARRIBA enseñan la barra del boceto (sin entrar en los botones)
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> { if (event.repeatCount == 0) { if (u7d != null) showCatchupBar("flecha") else bannerButtons() }; return true }
             KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_PROG_GREEN,
-            KeyEvent.KEYCODE_DPAD_DOWN -> { if (event.repeatCount == 0) bannerButtons(); return true }
+            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                // 0.9.2.1 (Figma 2.1): con la barra de pausa a la vista, ▼ = «Ir al directo» (botón principal)
+                if (k == KeyEvent.KEYCODE_DPAD_DOWN && liveShiftView.showing && shiftProg != null) { if (event.repeatCount == 0) goLive(); return true }
+                if (event.repeatCount == 0) bannerButtons(); return true }
             KeyEvent.KEYCODE_DPAD_UP -> { if (event.repeatCount == 0) { if (u7d != null) showCatchupBar("arriba") else channels.getOrNull(idx)?.let { banner.show(it) } }; return true }
         }
         when (k) {
@@ -1416,7 +1422,9 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             actions = bannerActions,
             onFavoritesChanged = { onFavChanged() },
             onVod = { openVod(it) },
-            onBack = { homeBack() },
+            // B42 (0.9.2.1, Figma 1.1 «Atrás Cerrar»): con un canal en pantalla, Atrás cierra el inicio y vuelve al directo;
+            // solo sin vídeo (inicio sin canal) sigue el doble Atrás para salir a Orange TV
+            onBack = { if (videoOk || ottMode) { Log.i(KEY, "Atrás en inicio: cierro y vuelvo al directo"); closePanel() } else homeBack() },
         ).also { homeBar = it; homeSig = it.signature() }
         val n = b.signature(); if (n != homeSig) { homeSig = n; b.rebuild() }
         b.liveId = channels.getOrNull(idx)?.id
@@ -1716,6 +1724,13 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         // 0.8.13 (David): en directo en pausa/retroceso SOLO la pastilla del Figma 28-1002 (SeekOsd compacta): ni barra
         // U7D, ni cabecera, ni progreso. El banner, si estaba a la vista, se quita.
         if (banner.visibility == View.VISIBLE && why != "tick") banner.hideNow()
+        // 0.9.2.1 (Figma 2.1): el estado va en la píldora de la barra (sustituye a la pastilla SeekOsd)
+        when {
+            trick < 0 -> liveShiftView.setState("Retroceso ×" + (-trick), R.drawable.ic_rew)
+            trick > 0 -> liveShiftView.setState("Avance ×" + trick, R.drawable.ic_ff)
+            paused -> liveShiftView.setState("En pausa", R.drawable.ic_pause)
+            else -> liveShiftView.setState("Reproduciendo", R.drawable.ic_play)
+        }
         liveShiftView.bind(ch.lcn, ch.name, p.title, p.startMs, p.endMs, wall)
         liveShiftView.showNow(); pillOverLiveShift(true)
         if (why != "tick") Log.i(KEY, "diferido en directo: marco 28-933 + pastilla ($why) ${p.title} pos=${Ui.hm(wall)} trick=x$trick paused=$paused ott=$ottMode")
@@ -1735,6 +1750,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     private fun pillOverLiveShift(on: Boolean) {
         // 0.8.15 (David): posición ABSOLUTA del Figma 28-933: x=874 px (437 dp) desde la izquierda, y=800 px de 1080
         // (107 dp sobre el borde inferior), caja de 152x66 px (76x33 dp). No sigue al tirador ni se recentra por el texto.
+        seekOsd.alpha = if (on) 0f else 1f // 0.9.2.1: con la barra de pausa del Figma 2.1 la pastilla no se ve (su estado va en la barra)
         val lp = seekOsd.layoutParams as FrameLayout.LayoutParams
         if (pillFixed == on) return
         pillFixed = on
@@ -1883,7 +1899,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         if (!OrangeSession.available(this)) { accountNotice("El PiP requiere tu cuenta de Orange TV", "Para ver ${ch.name} en la ventana pequeña, inicia sesión de Orange TV en Ajustes de ZapTV."); return } // 0.9.2 (M14)
         val main = channels.getOrNull(idx)
         // 0.9.1.2 (B34): ya no se bloquea el PiP de todo el deco tras un fallo; solo el par principal|PiP que lo dio
-        if (Deco.isKaon && pipPair(ch.id) in pipNoDecPairs) { hint.show("No hay un segundo decodificador libre con " + (main?.name ?: "este canal") + " en grande · Prueba con otro canal en el PiP", 5000); return } // 0.9.2 (#15)
+        if (Deco.isKaon && pipPair(ch.id) in pipNoDecPairs) { pipUnavailable(main?.name); return } // 0.9.2 (#15) · 0.9.2.1: aviso D2
         if (ch.id == main?.id) { hint.show("${ch.name} ya está en la pantalla grande"); return }
         val retry = origin == RETRY
         if (!mainReady()) {
@@ -1989,11 +2005,20 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
 
     private fun pipTitle(ch: Channel) = (ch.lcn?.let { "$it · " } ?: "") + ch.name
 
+    /** 0.9.2.1 (Figma D2, B34): aviso con salida en lugar de un texto de 5 s. Solo si no hay otro panel abierto. */
+    private fun pipUnavailable(mainName: String?) {
+        val text = "No hay un segundo decodificador libre con " + (mainName ?: "este canal") + " en grande. Prueba otro canal en el PiP o vuelve a intentarlo cuando cambies de canal."
+        if (panel != null || isFinishing) { hint.show(text, 5000); return }
+        Log.i(PIP_TAG, "aviso PiP no disponible (D2)")
+        val v = PipNotice(this, "PiP no disponible con este canal", text, onOk = { closePanel() }, onOther = { closePanel(); openPipPicker("aviso") })
+        addPanel(v, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+    }
+
     private fun failPip(msg: String) {
         Log.i(PIP_TAG, "cierre con aviso: $msg")
         pipTo(PipState.FAILED, msg)
         stopPip(animated = true)
-        hint.show(msg, 3000)
+        if (Deco.isKaon && msg.startsWith("No hay un segundo decodificador")) pipUnavailable(channels.getOrNull(idx)?.name) else hint.show(msg, 3000)
     }
 
     private fun stopPip(animated: Boolean) {

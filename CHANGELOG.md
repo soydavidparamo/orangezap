@@ -1,5 +1,23 @@
 # OrangeZap · CHANGELOG
 
+## 0.9.2.1 (versionCode 47) — 12 dic 2026 · branch v092 · COMPLETA (fidelidad Figma «Propuesta 0.9.2»), SIN instalar
+versionName se mantiene «0.9.2.1»; el versionCode sube de 46 a 47 (sustituye a la 0.9.2.1 parcial).
+Medidas: 1920×1080 px a densidad 320 (1 dp = 2 px). Zona segura 96/54 px. Componentes nuevos en `V092.kt`: tokens, KeyHint (PistaTecla), ChipV, ActionButton (Boton accion con chip «Requiere cuenta»), AvisoView (Cargando/Info/Fijo), ErrorPattern/ErrorPanel, PipNotice.
+### Pantallas reconstruidas
+- **H Pausa** (261-822): LiveShiftView reescrita: estado («En pausa», «Retroceso ×N»…), título 40 px, «EN DIRECTO hh:mm», barra 56 px con marcador de directo naranja, «hh:mm · N min por detrás del directo», botones «Ir al directo» (principal) y «Desde el principio», pistas «OK Reanudar» y «◀ ▶ −/+ 10 s». ▼ = Ir al directo.
+- **C1 Canal no incluido** (257-597): error a pantalla completa con «Siguiente canal», «Abrir en Orange TV» y «Volver a {canal anterior}»; nota «CH + / − sigue funcionando».
+- **C2 Error VOD** (257-603): «No se puede reproducir…» con «Reintentar» (foco) y «Volver a la ficha»; OK largo (≥ 400 ms) = detalles técnicos (el UP que lo cierra ya no pulsa el botón).
+- **E Avisos** (258-674): píldora v092 arriba a la derecha dentro de la zona segura; Cargando (indicador), Info (i), Fijo (error + «OK Reintentar»); información 4,5 s; «Sigue cargando…» a los 8 s; B36 intacto.
+- **D2 PiP no disponible** (258-653, B34): panel con «Entendido» (foco) y «Elegir otro canal» en lugar del texto de 5 s; Atrás = Entendido; se cierra a los 12 s sin teclas.
+- **B Banner** (256-344): márgenes 96 px, imagen→textos 36 px, horario 28 px, fila de acciones con «peek» de 160 px, fila de pistas «▲ ▼ Canal · ◀ ▶ Acciones · OK Elegir · Atrás Cerrar» las 3 primeras veces por sesión (M11), «Requiere cuenta» como chip negro 80 % con candado.
+- **A Inicio** (257-521): cabecera lockup + pistas de tecla, pestañas tipo chip (solo texto, indicador naranja si está seleccionada), título de sección 30 px, bloque protagonista (título 40 px, «hh:mm – hh:mm · quedan N min»); zona segura inferior 54 px.
+- **G Guía** (261-741): pistas «OK Ver · ◀ ▶ Día · INFO Acciones» + «Últimos 7 días ◀ · Próximos días ▶», día elegido centrado (B38), ficha de 760 px en x = 1064, botones ActionButton.
+### Bugs
+- **B44** Ficha de la guía (programa de Últimos 7 días): la sinopsis se pintaba encima de la fecha y del estado naranja y las líneas se salían por la derecha; los botones eran píldoras grises planas. Ahora la ficha recorta a su caja y todo va en flujo vertical (sin desplazamientos fijos) hasta x = 1824 px; fecha y estado en una línea con ticker (sin «…»); sinopsis envuelta (3 líneas con desplazamiento vertical); botones ActionButton v092 (64 px, foco blanco con escala 1,06) con «Requiere cuenta» en Grabar.
+- **B41** VScrollBox barato en reposo: solo pide fotogramas mientras desplaza; en las pausas, una llamada diferida.
+- **B42** Atrás en el Inicio con un canal en pantalla cierra el Inicio y vuelve al directo (Figma «Atrás Cerrar»); sin vídeo sigue el doble Atrás para salir a Orange TV.
+- **B39** (ya en la parcial) refresco del retraso de la barra de pausa cada 5 s.
+
 ## 0.9.2.1 (versionCode 46) — 12 dic 2026 · branch v092 · PARCIAL (primer paso de fidelidad al Figma)
 Medido contra el Figma (1920×1080 px = 960×540 dp, densidad 2,0 del Infinity: 1 dp = 2 px).
 - Botones de acción del banner (v092/Boton accion): relleno 14/16 dp (28/32 px), icono 16 dp (32 px), hueco 7 dp (14 px), texto 14 sp (28 px), alto 32 dp (64 px); icono solo = 46 dp (92 px) y con foco se expande con etiqueta con el mismo relleno. Antes: relleno 20 dp, icono 18 dp, texto 13 sp.

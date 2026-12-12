@@ -65,17 +65,21 @@ class GuideView(
     private val dImage = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0x22FFFFFF) }
     private val dTitle = Ui.text(c, "", 20f, Ui.TEXT, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
     private val dSub = Ui.text(c, "", 13f, Ui.TEXT_SOFT, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
-    private val dMeta = Ui.text(c, "", 13f, Ui.TEXT_DIM).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
-    private val dState = Ui.text(c, "", 13f, Ui.ACCENT, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
-    private val dDesc = Ui.text(c, "", 14f, Ui.TEXT_SOFT).apply { maxLines = 3; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.15f) }
-    private val bFav = Ui.Pill(c, "", R.drawable.ic_star_outline).apply { contentDescription = "Favorito" }
-    private val bPip = Ui.Pill(c, "", R.drawable.ic_pip).apply { contentDescription = "PiP" }
-    private val bAudio = Ui.Pill(c, "", R.drawable.ic_audio).apply { contentDescription = "Audio" }
-    private val bSubs = Ui.Pill(c, "", R.drawable.ic_subs).apply { contentDescription = "Subtítulos" }
-    private val bMain = Ui.Pill(c, "Ver", R.drawable.ic_play)
-    private val bRestart = Ui.Pill(c, "", R.drawable.ic_restart).apply { contentDescription = "Desde el principio" }
-    private val bRecord = Ui.Pill(c, "", R.drawable.ic_record).apply { contentDescription = "Grabar" }
-    private val buttons = listOf(bFav, bPip, bAudio, bSubs, bMain, bRestart, bRecord)
+    // B44: una línea con ticker (TickerText desplaza si no cabe; nunca «…»)
+    private val dMeta = Ui.text(c, "", 13f, Ui.TEXT_DIM).apply { maxLines = 1 }
+    private val dState = Ui.text(c, "", 13f, Ui.ACCENT, true).apply { maxLines = 1 }
+    private val dDesc = Ui.text(c, "", 14f, Ui.TEXT_SOFT).apply { maxLines = 3; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.3f) } // Figma 28 px, 1,3
+    // 0.9.2.1 (B44, Figma v092/Boton accion): botones de la ficha = ActionButton (64 px, relleno blanco 20 %, foco blanco con
+    // texto negro y escala 1,06 en 160/120 ms); «Ver/Directo» con texto, el resto solo icono (64×64); Grabar con «Requiere cuenta»
+    private val bFav = ActionButton(c, "", R.drawable.ic_star_outline).apply { contentDescription = "Favorito" }
+    private val bPip = ActionButton(c, "", R.drawable.ic_pip).apply { contentDescription = "PiP" }
+    private val bAudio = ActionButton(c, "", R.drawable.ic_audio).apply { contentDescription = "Audio" }
+    private val bSubs = ActionButton(c, "", R.drawable.ic_subs).apply { contentDescription = "Subtítulos" }
+    private val bMain = ActionButton(c, "Ver", R.drawable.ic_play)
+    private val bRestart = ActionButton(c, "", R.drawable.ic_restart).apply { contentDescription = "Desde el principio" }
+    private val bRecord = ActionButton(c, "", R.drawable.ic_record).apply { contentDescription = "Grabar" }
+    private val descBox by lazy { VScrollBox(c, 3, dDesc) }
+    private val buttons = listOf(bMain, bFav, bPip, bAudio, bSubs, bRestart, bRecord)
     private var inButtons = false
     private val rows = ArrayList<Row>()
     private var token = 0
@@ -147,13 +151,17 @@ class GuideView(
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = c.dp(14) })
         chBox.setOnFocusChangeListener { _, f ->
             chBox.background = Ui.rounded(if (f) 0x26FFFFFF else 0x00000000, c.dpf(14f))
-            chHint.text = if (f) "◀ ▶ cambiar de canal" else "CH + / − cambiar de canal"
         }
-        chHint.text = "CH + / − cambiar de canal"
+        chHint.text = "◀ ▶ cambiar de canal" // 0.9.2.1: Figma 3.2
         val head = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; clipChildren = false
             addView(chBox, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = -c.dp(8) })
-            addView(Ui.text(c, "OK ver · Izq./der. día · INFO acciones · Atrás cerrar", 13f, Ui.TEXT_DIM))
+            // 0.9.2.1 (Figma 3.2 «Pistas (vocabulario único)»): OK Ver · ◀ ▶ Día · INFO Acciones (hueco 28 px) y la nota de días
+            addView(LinearLayout(c).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.END
+                addView(KeyHint.row(c, 28f, "OK" to "Ver", "◀ ▶" to "Día", "INFO" to "Acciones"), LinearLayout.LayoutParams(-2, -2))
+                addView(V092.t(c, "Últimos 7 días ◀  ·  Próximos días ▶", 24f, V092.DIM, false, 1.2f), LinearLayout.LayoutParams(-2, -2).apply { topMargin = V092.px(c, 22f) })
+            })
         }
         val header = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false
@@ -185,26 +193,38 @@ class GuideView(
         Ui.clipRound(dImage, 12f)
         // ficha: la foto es más pequeña que en Últimos 7 días (256×144 en vez de 400×225) para que los botones quepan
         // debajo de la sinopsis, como en la guía anterior
-        val btns = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false; clipToPadding = false; setPadding(c.dp(4), c.dp(4), c.dp(4), c.dp(4)) }
+        // B44: fila de acciones con hueco 20 px y holgura de 8 px para la escala del foco; si no cabe (Grabar con
+        // «Requiere cuenta»), se desplaza en horizontal siguiendo al foco en lugar de salirse por la derecha
+        val btns = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; clipChildren = false; clipToPadding = false; setPadding(V092.px(c, 8f), V092.px(c, 8f), V092.px(c, 8f), V092.px(c, 8f)) }
         buttons.forEachIndexed { i, b ->
             b.isFocusable = false
-            if (b === bMain) btns.addView(b, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, c.dp(32)).apply { leftMargin = c.dp(6) })
-            else { b.setPadding(0, 0, 0, 0); btns.addView(b, LinearLayout.LayoutParams(c.dp(40), c.dp(32)).apply { if (i > 0) leftMargin = c.dp(6) }) }
+            val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, V092.px(c, 64f)).apply { if (i > 0) leftMargin = V092.px(c, 20f) }
+            if (b !== bMain && b !== bRecord) { b.setPadding(V092.px(c, 16f), 0, V092.px(c, 16f), 0); lp.width = V092.px(c, 64f) }
+            else if (b === bRecord) b.setPadding(V092.px(c, 16f), 0, V092.px(c, 16f), 0)
+            btns.addView(b, lp)
         }
+        val btnScroll = android.widget.HorizontalScrollView(c).apply {
+            isHorizontalScrollBarEnabled = false; overScrollMode = OVER_SCROLL_NEVER; clipChildren = false; clipToPadding = true; isFocusable = false
+            addView(btns)
+        }
+        // B44 (0.9.2.1): la ficha recorta a su caja (antes clipChildren=false dejaba que las líneas de una sola línea
+        // (TickerText dibuja la línea completa) y la sinopsis desplazada se pintasen fuera: encima de la fecha y pasado el
+        // borde derecho). Todo va en flujo vertical sin desplazamientos fijos y termina en la zona segura (x = 1824 px).
         val detail = LinearLayout(c).apply {
-            orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false
+            orientation = LinearLayout.VERTICAL; clipChildren = true; clipToPadding = true
+            setPadding(V092.px(c, 8f), 0, 0, 0)
             addView(dImage, LinearLayout.LayoutParams(c.dp(256), c.dp(144)))
             addView(dTitle, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(12) })
             addView(dSub, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(3) })
             addView(dMeta, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(6) })
             addView(dState, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(3) })
-            addView(VScrollBox(c, 3, dDesc), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(8) })
-            addView(btns, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(8); leftMargin = -c.dp(4) })
+            addView(descBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = V092.px(c, 16f) })
+            addView(btnScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = V092.px(c, 16f); leftMargin = -V092.px(c, 8f) })
         }
         val body = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL; clipChildren = false
             addView(listBox, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply { leftMargin = -c.dp(10) })
-            addView(detail, LinearLayout.LayoutParams(c.dp(380), LinearLayout.LayoutParams.MATCH_PARENT).apply { leftMargin = c.dp(28) })
+            addView(detail, LinearLayout.LayoutParams(V092.px(c, 760f + 8f), LinearLayout.LayoutParams.MATCH_PARENT).apply { leftMargin = V092.px(c, 56f - 8f) })
         }
         col.addView(body, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = c.dp(6) })
         addView(col, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -246,7 +266,11 @@ class GuideView(
         markDay()
     }
 
-    private fun markDay() { dayPills.forEachIndexed { i, p -> p.setActive(0, null); p.selectedTab = i == dayIdx } } // 0.9.2 (#10): día seleccionado = relleno + barra naranja
+    private fun markDay() {
+        dayPills.forEachIndexed { i, p -> p.setActive(0, null); p.selectedTab = i == dayIdx } // 0.9.2 (#10): día seleccionado = relleno + barra naranja
+        // 0.9.2.1 (Figma 3.2 «Hoy centrado», B38): el día elegido queda centrado en la fila; los extremos asoman (peek)
+        dayPills.getOrNull(dayIdx)?.let { p -> (dayRow.parent as? android.widget.HorizontalScrollView)?.let { sv -> sv.post { sv.smoothScrollTo((p.left + p.width / 2 - sv.width / 2).coerceAtLeast(0), 0) } } }
+    }
 
     private fun bindChannel() {
         val ch = channel
@@ -399,17 +423,18 @@ class GuideView(
         val p = CatchupStore.toProgram(d)
         val act = actions
         when (r.kind) {
-            Kind.PAST -> { bMain.text = "Ver"; bMain.visibility = VISIBLE; bMain.enabledAction = r.ok }
-            Kind.AIRING -> { bMain.text = "Directo"; bMain.visibility = VISIBLE; bMain.enabledAction = true }
+            Kind.PAST -> { bMain.setLabel("Ver"); bMain.visibility = VISIBLE; bMain.enabledAction = r.ok }
+            Kind.AIRING -> { bMain.setLabel("Directo"); bMain.visibility = VISIBLE; bMain.enabledAction = true }
             Kind.FUTURE -> bMain.visibility = GONE
         }
         bRestart.visibility = if (act != null && r.kind == Kind.AIRING) VISIBLE else GONE
         bRestart.enabledAction = act != null && r.kind == Kind.AIRING && act.canRestart(channel, p)
         bRecord.visibility = if (act != null && r.kind != Kind.PAST) VISIBLE else GONE
         bRecord.enabledAction = act != null && r.kind != Kind.PAST // 0.9.1.2: sin cuenta, el aviso sale al pulsar
+        bRecord.requiresAccount = !OrangeAccount.configured(c) // B44/M14: chip «Requiere cuenta» (negro 80 % con candado) como en el Figma
         if (!inButtons) buttons.forEach { it.isFocusable = false }
         val t = android.os.SystemClock.uptimeMillis()
-        val parts = listOf(dTitle, dSub, dMeta, dState, dDesc)
+        val parts = listOf(dTitle, dSub, dMeta, dState, descBox) // B44: se anima la caja; la sinopsis la mueve solo VScrollBox
         if (t - lastSelAt > 140) Ui.stagger(parts, dxDp = 8f, dyDp = 0f, stepMs = 20, ms = 140) else Ui.settle(parts)
         lastSelAt = t
         ui.removeCallbacks(pendingImg); ui.postDelayed(pendingImg, 90)

@@ -23,8 +23,8 @@ import android.widget.LinearLayout
  */
 class FocusFicha(c: Context, private val actions: BannerActions?, private val onFavChanged: (Channel, Boolean) -> Unit) : LinearLayout(c) {
     private val img = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0x22FFFFFF) }
-    private val title = Ui.text(c, "", 15f, Ui.TEXT, true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.0f) }
-    private val time = Ui.text(c, "", 12f, Ui.TEXT_DIM)
+    private val title = Ui.text(c, "", 20f, Ui.TEXT, true).apply { maxLines = 2; /* 0.9.2.1: Figma «Programa en emisión (protagonista)» Bold 40 px */ ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.0f) }
+    private val time = Ui.text(c, "", 14f, V092.W80, true).apply { setLineSpacing(0f, 1.2f) } // Figma Bold 28 px blanco 80 %
     private val desc = Ui.text(c, "", 12f, Ui.TEXT_SOFT).apply { maxLines = 3; ellipsize = android.text.TextUtils.TruncateAt.END; visibility = GONE; setLineSpacing(0f, 1.1f) }
     private val bar = Ui.Progress(c, 3)
     private val bFav = Ui.Pill(c, "", R.drawable.ic_star_outline)
@@ -104,7 +104,7 @@ class FocusFicha(c: Context, private val actions: BannerActions?, private val on
         now = p
         title.text = p?.title ?: if (channel.usable) channel.name else "Falta el id de este canal"
         title.maxLines = 2; desc.visibility = GONE; time.visibility = VISIBLE
-        time.text = p?.let { "${Ui.hm(it.startMs)} – ${Ui.hm(it.endMs)}" } ?: "Guía no disponible"
+        time.text = p?.let { val left = ((it.endMs - System.currentTimeMillis()) / 60_000L).coerceAtLeast(0); "${Ui.hm(it.startMs)} – ${Ui.hm(it.endMs)}" + (if (System.currentTimeMillis() in it.startMs until it.endMs) " · quedan $left min" else "") } ?: "Guía no disponible" // Figma 1.1
         bar.visibility = if (p != null) VISIBLE else INVISIBLE
         bar.set(Ui.progressOf(p), animate = animate, delayMs = 90)
         setFav(ChannelStore.isFavorite(context, channel.id))

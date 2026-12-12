@@ -275,11 +275,31 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
         }
         hideLoading(); phase = Phase.ERROR
         ready = false; ui.removeCallbacks(hideOsd); ui.removeCallbacks(pillState); ui.removeCallbacks(readyWatch); shift.hideNow(); pill.out()
-        center.visibility = View.VISIBLE
-        center.text = "No se puede reproducir «$fullTitle»\n\n$why\n\nPulsa Atrás para volver a la ficha."
+        // 0.9.2.1: Figma 5.3 «VOD no se puede reproducir: error con salida» (Reintentar · Volver a la ficha; OK largo = detalles)
+        Log.w("ZapTV", "VOD error: $why")
+        val err = ErrorPanel(this, "No se puede reproducir «$fullTitle»",
+            "El vídeo no ha arrancado. Puede ser la conexión o que Orange no lo tenga disponible ahora mismo.",
+            "Detalles técnicos: OK largo", onBack = { finish() }, solidBlack = true)
+        err.action("Reintentar", R.drawable.ic_restart) { recreate() }
+        err.action("Volver a la ficha", R.drawable.ic_back) { finish() }
+        err.setOnLongClickListener { err.pattern.detailView.text = why; true }
+        errorPanel = err
+        root.addView(err, android.widget.FrameLayout.LayoutParams(-1, -1))
     }
 
+    private var errorPanel: ErrorPanel? = null
+    private var errOkDown = 0L
+    private var errLong = false
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        errorPanel?.let { e -> // 0.9.2.1: el panel de error gestiona sus teclas; OK largo (≥ 400 ms) enseña el detalle técnico
+            val ok = event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER
+            if (ok && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) { errOkDown = event.eventTime; errLong = false }
+            if (ok && event.action == KeyEvent.ACTION_DOWN && event.eventTime - errOkDown >= V092.LONG_PRESS_MS) { if (!errLong) { errLong = true; e.performLongClick() }; return true }
+            // 0.9.2.1: el UP que cierra un OK largo no pulsa además el botón enfocado
+            if (ok && event.action == KeyEvent.ACTION_UP && errLong) { errLong = false; return true }
+            return e.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
+        }
         val p = player
         if (event.action != KeyEvent.ACTION_DOWN) return when (event.keyCode) {
             KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> { finish(); true }
