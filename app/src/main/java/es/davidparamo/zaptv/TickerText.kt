@@ -5,6 +5,8 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.os.SystemClock
 import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextDirectionHeuristics
 import android.text.TextUtils
 import android.view.Choreographer
 import android.view.View
@@ -26,6 +28,13 @@ class TickerText(c: Context) : TextView(c) {
     private var savedEllipsize: TextUtils.TruncateAt? = TextUtils.TruncateAt.END
     private var savedSingle = false
     private var enrolled = false
+    /**
+     * 0.9.0.4 (B31): línea con el texto COMPLETO para dibujar el desplazamiento. Desde 0.8.26 no se usa
+     * setHorizontallyScrolling(true), así que el Layout de TextView se construye con el ancho de la vista y maxLines=1:
+     * solo contiene el principio del texto (con o sin «…»). Dibujarlo desplazado movía ese trozo cortado y nunca
+     * aparecía el resto: la descripción del banner «se cortaba».
+     */
+    private var full: Layout? = null
 
     init {
         // Nunca capa hardware: withLayer()/buildLayer en esta vista bloqueó la app (B27) y pintó el texto
@@ -39,6 +48,7 @@ class TickerText(c: Context) : TextView(c) {
 
     override fun onTextChanged(t: CharSequence, start: Int, before: Int, count: Int) {
         super.onTextChanged(t, start, before, count)
+        full = null
         shift = 0f; last = 0L
         post { revise() }
     }
@@ -81,18 +91,35 @@ class TickerText(c: Context) : TextView(c) {
     override fun onDraw(canvas: Canvas) {
         val lay = layout
         if (!rolling || lay == null || loop <= 0f) { super.onDraw(canvas); return }
+        // 0.9.0.4 (B31): se dibuja la línea completa, no el Layout recortado de TextView
+        val fl = fullLayout()
         val pl = paddingLeft.toFloat()
         // 0.9.0: antes paddingTop + extendedPaddingTop (el relleno superior contaba DOS veces: al empezar a
         // desplazarse el texto bajaba y en los paneles del PiP se cortaba por abajo). Mismo sitio que TextView.
-        val pt = extendedPaddingTop.toFloat() + vOffset(lay)
+        val pt = extendedPaddingTop.toFloat() + vOffset(fl)
         val save = canvas.save()
         // recorte al área de contenido: el relleno izquierdo/derecho se respeta (B25: «D» recortada, texto a ras)
         canvas.clipRect(paddingLeft, 0, (width - paddingRight).coerceAtLeast(paddingLeft), height)
         canvas.translate(pl - shift, pt)
-        lay.draw(canvas)
+        fl.draw(canvas)
         canvas.translate(loop, 0f)
-        lay.draw(canvas)
+        fl.draw(canvas)
         canvas.restoreToCount(save)
+    }
+
+    private fun fullLayout(): Layout {
+        full?.let { return it }
+        val t: CharSequence = text ?: ""
+        val w = (kotlin.math.ceil(Layout.getDesiredWidth(t, paint).toDouble()).toInt() + 4).coerceAtLeast(1)
+        val l = StaticLayout.Builder.obtain(t, 0, t.length, paint, w)
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_LTR)
+            .setIncludePad(includeFontPadding)
+            .setLineSpacing(lineSpacingExtra, lineSpacingMultiplier)
+            .setMaxLines(1)
+            .build()
+        full = l
+        return l
     }
 
     /** Desplazamiento vertical de la gravedad (como TextView.getVerticalOffset). */
