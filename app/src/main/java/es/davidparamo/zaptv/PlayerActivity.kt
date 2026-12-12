@@ -188,7 +188,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
                 tvStallRetries++
                 Log.w("ZapTV", "IPTV ${ch.id} ${ch.name}: sin imagen ${TV_STALL_MS} ms; re-tune")
                 retune(ch); armTvStall()
-            } else if (OrangeAccount.configured(this)) {
+            } else if (canPlayOtt()) {
                 Log.w("ZapTV", "IPTV ${ch.id} ${ch.name}: sigue sin imagen; paso a OTT")
                 casOtt = true; ottRetries = 1; playOtt(ch)
             } else curtain.message("Sin imagen en ${ch.name}")
