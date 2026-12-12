@@ -46,6 +46,8 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     /** OTT: se crea al primer uso (no en onCreate: arranque más rápido). */
     private val ott: OttPlayer get() = ottP ?: OttPlayer(this, ottSurface, this).also { ottP = it }
     private var ottMode = false
+    /** OTT en directo: cuenta ZapTV (Infinity / camino clásico) o sesión del deco en KAON (0.9.1). */
+    private fun canPlayOtt() = Deco.isKaon || OrangeAccount.configured(this)
     private var inputId: String? = null
     private var channels: List<Channel> = emptyList()
     private var idx = 0
@@ -384,7 +386,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
 
     private fun startPlayback() {
         if (channels.isEmpty() || inputId == null) { curtain.message("No hay canales o input de TV"); fallbackToOrange("No hay canales o input de TV"); return }
-        if (!intent.hasExtra("channelId") && channels.getOrNull(idx)?.ott == true && !OrangeAccount.configured(this) && !intent.getBooleanExtra("novideo", false)) {
+        if (!intent.hasExtra("channelId") && channels.getOrNull(idx)?.ott == true && !canPlayOtt() && !intent.getBooleanExtra("novideo", false)) {
             startActivity(Intent(this, MainActivity::class.java).putExtra("standalone", true)); finish(); return
         }
         if (intent.getBooleanExtra("novideo", false)) { // solo para capturas de la interfaz (sin sintonizar)
@@ -478,7 +480,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             ui.postDelayed({ if (channels.getOrNull(idx)?.id == ch.id && !videoOk && !ottMode) retune(ch) }, 1500)
             return
         }
-        if (OrangeAccount.configured(this)) {
+        if (canPlayOtt()) {
             Log.i("ZapTV", "CAS sin derechos en IPTV para ${ch.name}: paso transparente a OTT")
             casOtt = true; ottRetries = 1
             playOtt(ch)
@@ -545,7 +547,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         pipBeforeTune(ch)
         if (ch.ott) { // el input de Sagemcom no resuelve canales OTT: SIEMPRE reproductor propio
             ottRetries = 0
-            if (OrangeAccount.configured(this)) playOttDebounced(ch)
+            if (canPlayOtt()) playOttDebounced(ch)
             else { leaveOtt(); banner.show(ch); curtain.message("${ch.name}: inicia sesión de Orange TV en Ajustes de ZapTV") }
             return
         }
