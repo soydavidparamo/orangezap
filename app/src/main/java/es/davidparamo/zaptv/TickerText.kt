@@ -52,6 +52,32 @@ class TickerText(c: Context) : TextView(c) {
     override fun onAttachedToWindow() { super.onAttachedToWindow(); post { revise() } }
     override fun onDetachedFromWindow() { stop(); super.onDetachedFromWindow() }
 
+    /**
+     * 0.9.0.3: cuando la vista (o un antecesor, p. ej. el banner al ocultarse) deja de verse, el ticker vuelve al
+     * principio y se da de baja del Choreographer: no sigue despertando a 60 Hz oculto. Al volver a verse arranca
+     * desde el inicio (petición de David: no hace falta que el desplazamiento termine antes de ocultarse).
+     */
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        syncVisibility()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        syncVisibility()
+    }
+
+    private fun syncVisibility() {
+        if (!isShown || windowVisibility != VISIBLE) {
+            shift = 0f; last = 0L
+            if (enrolled) { enrolled = false; Engine.remove(this) }
+            invalidate()
+        } else if (rolling) {
+            last = 0L
+            enroll()
+        } else post { revise() }
+    }
+
     override fun onDraw(canvas: Canvas) {
         val lay = layout
         if (!rolling || lay == null || loop <= 0f) { super.onDraw(canvas); return }
@@ -92,6 +118,14 @@ class TickerText(c: Context) : TextView(c) {
         val tw = Layout.getDesiredWidth(raw, paint)
         // 2 px de holgura: el antialias del último glifo no debe activar el ticker ni recortar la letra
         val need = tw > avail + 2f
+        // oculto: no se da de alta; syncVisibility() lo revisa al volver a verse
+        if (!isShown || windowVisibility != View.VISIBLE) {
+            if (!need && rolling) { ellipsize = savedEllipsize; stop() }
+            if (need && !rolling) { savedEllipsize = ellipsize; ellipsize = null; rolling = true }
+            if (need) loop = tw + context.dpf(GAP_DP)
+            shift = 0f; last = 0L
+            return
+        }
         if (need && !rolling) {
             savedEllipsize = ellipsize
             savedSingle = isSingleLine

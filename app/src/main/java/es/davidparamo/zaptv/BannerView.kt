@@ -99,6 +99,15 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
     private val image = ImageView(a).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0x22FFFFFF) }
     private val head = Ui.text(a, "", 14f, Ui.ACCENT, true)
     private val title = Ui.text(a, "", 22f, Ui.TEXT, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+    /**
+     * 0.9.0.3 (David, Figma 49:465 / 250:766): vista previa de la sinopsis del programa en UNA línea, entre el título y el
+     * horario. Inter Regular 12 sp (24 px), #D5D8E4. Si no cabe se desplaza en bucle (TickerText, tipo Bloomberg); al
+     * ocultarse el banner vuelve al principio. Sin sinopsis la línea se oculta y el banner queda como antes.
+     */
+    private val descLine = Ui.text(a, "", 12f, Ui.TEXT_SOFT).apply {
+        maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; visibility = GONE
+    }
+    private var descKey: String? = null
     private val tStart = Ui.text(a, "", 13f, Ui.TEXT_DIM)
     private val tEnd = Ui.text(a, "", 13f, Ui.TEXT_DIM)
     private val bar = Ui.Progress(a, 3)
@@ -183,11 +192,17 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
         col.addView(below, LinearLayout.LayoutParams(a.dp(56), a.dp(48)))
         // información
         Ui.clipRound(image, 8f)
-        headRow.orientation = LinearLayout.HORIZONTAL; headRow.gravity = Gravity.CENTER_VERTICAL
+        // 0.9.0.3: Figma 49:465 — la imagen va arriba, alineada con el canal, y la columna de textos (canal, título,
+        // sinopsis, horario con barra y «A continuación») va a su derecha. Antes el horario y «A continuación» estaban
+        // debajo de la fila, empezando bajo la imagen.
+        headRow.orientation = LinearLayout.HORIZONTAL; headRow.gravity = Gravity.TOP
         headRow.addView(image, LinearLayout.LayoutParams(a.dp(120), a.dp(68)))
         headRow.addView(LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
             addView(head); addView(title, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(4) })
+            addView(descLine, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(timeRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(8) })
+            addView(next, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(6) })
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = a.dp(10) })
         timeRow.orientation = LinearLayout.HORIZONTAL; timeRow.gravity = Gravity.CENTER_VERTICAL
         timeRow.addView(tStart)
@@ -227,8 +242,6 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
         box.orientation = LinearLayout.VERTICAL; box.clipChildren = false; box.clipToPadding = false
         box.addView(u7dBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         box.addView(headRow)
-        box.addView(timeRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(8) })
-        box.addView(next, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(6) })
         box.addView(synBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(6) })
         // fila desplazable: el relleno (sin recorte) deja sitio al rebote de escala 1,06 y a la sombra del botón enfocado
         btnScroll.isHorizontalScrollBarEnabled = false; btnScroll.isFillViewport = false
@@ -330,6 +343,7 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
             val url = p?.image?.let { Ui.programImage(a, it) } ?: ChannelStore.resolveImage(a, ch.logo)
             ImageCache.get(a, url, 640) { b -> if (t == token && b != null) image.setImageBitmap(b) }
         }
+        bindDesc(ch, p, t, cu != null)
         updateButtons()
         val wasHidden = visibility != VISIBLE || alpha < 1f
         animate().cancel(); alpha = 1f; visibility = VISIBLE
@@ -361,6 +375,30 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
             }
         }
         scheduleHide()
+    }
+
+    /**
+     * 0.9.0.3: sinopsis en una línea. Sale de epg.json si la trae; si no, de la EPG pública de Orange (EpgDetails, caché
+     * de 6 h en disco), pedida en segundo plano. Mientras no hay texto, o en U7D (la barra del boceto sustituye a la
+     * cabecera), la línea se oculta. Al cambiar de programa el ticker empieza desde el principio (texto nuevo).
+     */
+    private fun bindDesc(ch: Channel, p: Program?, t: Int, u7: Boolean) {
+        if (p == null || u7) { descKey = null; setDesc(null); return }
+        val key = ch.id + "@" + p.startMs
+        if (key != descKey) { descKey = key; setDesc(p.desc) }
+        else if (p.desc != null && descLine.visibility != VISIBLE) setDesc(p.desc)
+        if (p.desc == null) EpgDetails.complete(a, ch.id, p) { full ->
+            if (t != token || descKey != key || synopsis || full.desc == null) return@complete
+            if (now?.startMs == p.startMs) now = now?.copy(desc = full.desc, pid = now?.pid ?: full.pid)
+            setDesc(full.desc)
+        }
+    }
+
+    private fun setDesc(d: String?) {
+        val txt = d?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
+        if (txt.isEmpty()) { descLine.text = ""; descLine.visibility = GONE; return }
+        if (descLine.text.toString() != txt) descLine.text = txt
+        descLine.visibility = VISIBLE
     }
 
     private val veil = android.animation.ValueAnimator.ofInt(0, 255).apply {
@@ -412,7 +450,7 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
     private fun showSynopsis() {
         val ch = cur ?: return; val p = now ?: return
         synopsis = true
-        headRow.visibility = GONE; timeRow.visibility = GONE; next.visibility = GONE
+        headRow.visibility = GONE; timeRow.visibility = GONE; next.visibility = GONE; descLine.visibility = GONE
         synBox.visibility = VISIBLE
         synText.text = p.desc ?: "Cargando sinopsis…"
         synLabel.text = "Sinopsis"
@@ -432,6 +470,7 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
         synBox.visibility = GONE
         headRow.visibility = VISIBLE; next.visibility = VISIBLE
         timeRow.visibility = if (now != null) VISIBLE else INVISIBLE
+        cur?.let { bindDesc(it, now, token, catchup?.first == it.id) }
         b1.text = "Ficha"
         b1.setIconRes(R.drawable.ic_info)
         scheduleHide()
