@@ -20,11 +20,11 @@ import android.widget.TextView
  * Marco de 324 px (162 dp) que sobresale 18 px (9 dp) por abajo.
  */
 class LiveShiftView(c: Context, private val vod: Boolean = false) : FrameLayout(c) {
-    private companion object { const val CLOCK_W = 48 }
+    private companion object { const val CLOCK_W = 60 }
     private val chan = Ui.text(c, "", 14f, Ui.ACCENT, true).apply { maxLines = 1 }
     private val title = Ui.text(c, "", 22f, Ui.TEXT, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
-    private val start = Ui.text(c, "", 13f, Ui.TEXT_DIM)
-    private val end = Ui.text(c, "", 13f, Ui.TEXT_DIM)
+    private val start = Ui.text(c, "", 14f, Ui.TEXT_DIM) // 0.9.2 (#4)
+    private val end = Ui.text(c, "", 14f, Ui.TEXT_DIM)
     private val track = FrameLayout(c).apply { background = Ui.rounded(0x33FFFFFF, c.dpf(2f)) }
     // 0.8.23 (parpadeo): el relleno ocupa toda la pista y se recorta con scaleX (pivote 0), sin cambiar su ancho.
     // Antes, place() cambiaba fill.layoutParams desde el aviso de layout de la pista: requestLayout() dentro del
@@ -32,7 +32,7 @@ class LiveShiftView(c: Context, private val vod: Boolean = false) : FrameLayout(
     // barra (330 avisos "requestLayout() improperly called" en 8 s de VOD, 3180 en retroceso de directo).
     private val fill = View(c).apply { setBackgroundColor(Ui.ACCENT); pivotX = 0f; scaleX = 0f }
     private val knob = View(c).apply { background = Ui.rounded(Ui.ACCENT, c.dpf(12f)) }
-    private val clock: TextView = Ui.text(c, "", 10f, Ui.TEXT, true).apply { gravity = Gravity.CENTER_HORIZONTAL }
+    private val clock: TextView = Ui.text(c, "", 12f, Ui.TEXT, true) /* 0.9.2 (#4): 10 → 12 sp */.apply { gravity = Gravity.CENTER_HORIZONTAL }
     private var frac = 0f
     private val col: LinearLayout
     private val row: LinearLayout
@@ -56,7 +56,7 @@ class LiveShiftView(c: Context, private val vod: Boolean = false) : FrameLayout(
         addView(col, LayoutParams(-1, -2, Gravity.TOP).apply { setMargins(c.dp(48), c.dp(if (vod) 50 else 60), c.dp(48), 0) })
         // VOD: la posición va justo bajo la fila (se coloca en place() con translationY)
         // 0.8.23: ancho fijo (texto centrado): cambiar la hora/posición cada segundo ya no remaqueta el marco
-        addView(clock, LayoutParams(c.dp(CLOCK_W), c.dp(12), Gravity.TOP or Gravity.START).apply { topMargin = if (vod) 0 else c.dp(60 + 67) })
+        addView(clock, LayoutParams(c.dp(CLOCK_W), c.dp(16), Gravity.TOP or Gravity.START).apply { topMargin = if (vod) 0 else c.dp(60 + 67) })
         // solo si cambia la geometría de la pista (no en cada pase de layout)
         track.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or_, ob -> if (r - l != or_ - ol || t != ot || l != ol || b != ob) post { place() } }
     }
@@ -65,7 +65,10 @@ class LiveShiftView(c: Context, private val vod: Boolean = false) : FrameLayout(
     private fun TextView.put(s: String) { if (text.toString() != s) text = s }
 
     fun bind(lcn: Int?, channelName: String, programTitle: String, startMs: Long, endMs: Long, wallMs: Long) {
-        chan.put(if (lcn != null) "$lcn · $channelName" else channelName)
+        // 0.9.2 (Pausa): cuánto vas por detrás del directo, siempre a la vista
+        val behind = ((System.currentTimeMillis() - wallMs) / 60_000L).toInt()
+        val lag = if (behind >= 1) " · $behind min por detrás del directo" else " · En directo"
+        chan.put((if (lcn != null) "$lcn · $channelName" else channelName) + lag)
         title.put(programTitle)
         start.put(Ui.hm(startMs)); end.put(Ui.hm(endMs))
         clock.put(Ui.hm(wallMs))
