@@ -119,7 +119,7 @@ class VodActivity : Activity() {
             heroMeta = Ui.text(c, "", 13f, Ui.TEXT_DIM)
             addView(heroMeta, LinearLayout.LayoutParams(c.dp(460), -2).apply { topMargin = c.dp(6) })
             heroDesc = Ui.text(c, "", 14f, Ui.TEXT_SOFT).apply { maxLines = 4; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.15f) }
-            addView(heroDesc, LinearLayout.LayoutParams(c.dp(440), -2).apply { topMargin = c.dp(10) })
+            addView(VScrollBox(c, 4, heroDesc), LinearLayout.LayoutParams(c.dp(440), -2).apply { topMargin = c.dp(10) })
             addOnLayoutChangeListener { _, _, _, _, b, _, _, _, ob -> if (b != ob) placeRows() }
         }
         browse.addView(heroHead, FrameLayout.LayoutParams(-2, -2).apply { leftMargin = c.dp(48); topMargin = c.dp(32) })
@@ -287,7 +287,7 @@ class VodActivity : Activity() {
         col.addView(header())
         col.addView(Ui.text(c, item.title, 24f, Ui.TEXT, true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.05f) }, LinearLayout.LayoutParams(c.dp(436), -2).apply { topMargin = c.dp(22) })
         col.addView(Ui.text(c, meta(item), 13f, Ui.TEXT_DIM), LinearLayout.LayoutParams(c.dp(436), -2).apply { topMargin = c.dp(8) })
-        col.addView(Ui.text(c, item.desc, 14f, Ui.TEXT_SOFT).apply { maxLines = 6; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.15f) }, LinearLayout.LayoutParams(c.dp(436), -2).apply { topMargin = c.dp(10) })
+        col.addView(VScrollBox(c, 6, Ui.text(c, item.desc, 14f, Ui.TEXT_SOFT).apply { setLineSpacing(0f, 1.15f) }), LinearLayout.LayoutParams(c.dp(436), -2).apply { topMargin = c.dp(10) })
         val msg = Ui.text(c, "", 13f, Ui.ACCENT, true)
         val buttons = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false; clipToPadding = false; setPadding(c.dp(6), c.dp(6), c.dp(6), c.dp(6)) }
         col.addView(buttons, LinearLayout.LayoutParams(-2, -2).apply { topMargin = c.dp(20); leftMargin = -c.dp(6) })

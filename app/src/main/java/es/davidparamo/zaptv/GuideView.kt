@@ -116,7 +116,7 @@ class GuideView(
                 val tc = if (f) Color.BLACK else Ui.TEXT
                 time.setTextColor(tc); title.setTextColor(tc)
                 sub.setTextColor(if (f) 0xFF3A3D4A.toInt() else Ui.TEXT_DIM)
-                rt.setTextColor(if (kind == Kind.AIRING) Ui.ACCENT else if (f) 0xFF3A3D4A.toInt() else Ui.TEXT_DIM)
+                rt.setTextColor(if (kind == Kind.AIRING) (if (f) Ui.ACCENT_ON_FOCUS else Ui.ACCENT) else if (f) 0xFF3A3D4A.toInt() else Ui.TEXT_DIM) // 0.9.2 (#7)
                 v.animate().cancel()
                 v.animate().scaleX(if (f) 1.02f else 1f).scaleY(if (f) 1.02f else 1f).translationZ(if (f) c.dpf(8f) else 0f)
                     .setStartDelay(0).setDuration(if (f) 160 else 120).setInterpolator(Ui.FOSI).start()
@@ -198,7 +198,7 @@ class GuideView(
             addView(dSub, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(3) })
             addView(dMeta, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(6) })
             addView(dState, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(3) })
-            addView(dDesc, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(8) })
+            addView(VScrollBox(c, 3, dDesc), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(8) })
             addView(btns, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(8); leftMargin = -c.dp(4) })
         }
         val body = LinearLayout(c).apply {
@@ -246,7 +246,7 @@ class GuideView(
         markDay()
     }
 
-    private fun markDay() { dayPills.forEachIndexed { i, p -> p.setActive(0, if (i == dayIdx) "" else null) } }
+    private fun markDay() { dayPills.forEachIndexed { i, p -> p.setActive(0, null); p.selectedTab = i == dayIdx } } // 0.9.2 (#10): día seleccionado = relleno + barra naranja
 
     private fun bindChannel() {
         val ch = channel

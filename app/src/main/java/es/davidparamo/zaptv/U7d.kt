@@ -161,7 +161,7 @@ class U7dGuideView(
                 val tc = if (f) Color.BLACK else Ui.TEXT
                 time.setTextColor(tc); title.setTextColor(tc)
                 sub.setTextColor(if (f) 0xFF3A3D4A.toInt() else Ui.TEXT_DIM)
-                rt.setTextColor(if (airing) Ui.ACCENT else if (f) 0xFF3A3D4A.toInt() else Ui.TEXT_DIM)
+                rt.setTextColor(if (airing) (if (f) Ui.ACCENT_ON_FOCUS else Ui.ACCENT) else if (f) 0xFF3A3D4A.toInt() else Ui.TEXT_DIM) // 0.9.2 (#7)
                 v.animate().cancel()
                 v.animate().scaleX(if (f) 1.02f else 1f).scaleY(if (f) 1.02f else 1f).translationZ(if (f) c.dpf(8f) else 0f)
                     .setStartDelay(0).setDuration(if (f) 160 else 120).setInterpolator(Ui.FOSI).withLayer().start()
@@ -231,7 +231,7 @@ class U7dGuideView(
             addView(dSub, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(4) })
             addView(dMeta, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(8) })
             addView(dState, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(4) })
-            addView(dDesc, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(10) })
+            addView(VScrollBox(c, 6, dDesc), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(10) })
         }
         val body = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL; clipChildren = false

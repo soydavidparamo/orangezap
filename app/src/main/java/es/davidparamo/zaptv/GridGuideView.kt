@@ -93,7 +93,7 @@ class GridGuideView(
             addView(dHead)
             addView(dTitle, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(2) })
             addView(dTime, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(2) })
-            addView(dDesc, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = c.dp(6) })
+            addView(VScrollBox(c, 3, dDesc), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = c.dp(6) })
             val btns = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false }
             // estrella, PiP, audio y subtítulos: pastillas solo-icono de 56×32 dp; después los atajos con texto
             // todas solo-icono (44×32 dp) salvo "Ver canal": con Últimos 7 días ya no cabían las de texto y se salían del detalle
