@@ -419,7 +419,7 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
         bSubs.enabledAction = ch != null && ch.usable
         b1.enabledAction = p != null
         b2.enabledAction = ch != null && p != null && act != null && act.canRestart(ch, p)
-        b3.enabledAction = p != null && p.endMs > System.currentTimeMillis() && OrangeSession.available(a)
+        b3.enabledAction = p != null && p.endMs > System.currentTimeMillis() // 0.9.1.2: sin cuenta, el aviso sale al pulsar
         b4.enabledAction = ch != null && act != null && act.canCatchup(ch)
         ActiveStates.apply(act, ch, bPip, bAudio, bSubs)
         if (!interactive) allButtons.forEach { it.isFocusable = false }

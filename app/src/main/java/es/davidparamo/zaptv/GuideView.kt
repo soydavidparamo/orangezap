@@ -406,7 +406,7 @@ class GuideView(
         bRestart.visibility = if (act != null && r.kind == Kind.AIRING) VISIBLE else GONE
         bRestart.enabledAction = act != null && r.kind == Kind.AIRING && act.canRestart(channel, p)
         bRecord.visibility = if (act != null && r.kind != Kind.PAST) VISIBLE else GONE
-        bRecord.enabledAction = act != null && r.kind != Kind.PAST && OrangeSession.available(c)
+        bRecord.enabledAction = act != null && r.kind != Kind.PAST // 0.9.1.2: sin cuenta, el aviso sale al pulsar
         if (!inButtons) buttons.forEach { it.isFocusable = false }
         val t = android.os.SystemClock.uptimeMillis()
         val parts = listOf(dTitle, dSub, dMeta, dState, dDesc)

@@ -48,6 +48,8 @@ class OrangeApi(context: Context) {
     private val c = context.applicationContext
 
     companion object {
+        /** 0.9.1.2: aviso único para Grabar sin cuenta ZapTV (la sesión del deco no sirve para nPVR). */
+        const val RECORD_LOGIN_MSG = "Para grabar, inicia sesión de Orange TV en Ajustes de ZapTV"
         const val TAG = "ZapTV-OTT"
         const val API_URL = "https://pc.orangetv.orange.es/pc/api/"
         const val API_RTV = API_URL + "rtv/v1/"
@@ -182,6 +184,22 @@ class OrangeApi(context: Context) {
         return login(u, p)
     }
 
+    /** 0.9.1.2 (B35): cookie SOLO de la cuenta ZapTV (login de Ajustes), nunca la sesión del deco. nPVR la exige. */
+    fun accountCookie(forceNew: Boolean = false): String {
+        if (!forceNew) OrangeAccount.cookie(c, COOKIE_MAX_AGE)?.let { return it }
+        val u = OrangeAccount.user(c); val p = OrangeAccount.pass(c)
+        if (u.isNullOrBlank() || p.isNullOrBlank()) throw OrangeException(RECORD_LOGIN_MSG)
+        return login(u, p)
+    }
+
+    private fun getJsonAccount(url: String, what: String): JSONObject {
+        return try { json(http(url, accountCookie()), what) } catch (e: OrangeException) {
+            if (e.message == RECORD_LOGIN_MSG) throw e
+            Log.w(TAG, "${what} (cuenta) falló (${e.message}); reintento con sesión nueva")
+            json(http(url, accountCookie(forceNew = true)), what)
+        }
+    }
+
     /** GET con la cookie; si la sesión ha caducado, se repite una vez con login nuevo. */
     private fun getJson(url: String, what: String): JSONObject {
         return try { json(http(url, cookie()), what) } catch (e: OrangeException) {
@@ -295,14 +313,14 @@ class OrangeApi(context: Context) {
     /** GetLivePlayingInfo con casToken para el terminal propio (como get_tv_playback_url del addon). */
     /**
      * "Grabar programa" (nPVR en la nube), como order_recording del addon: GetExtendedProgram -> OrderRecording.
-     * 0.9.1.1: en KAON usa la misma cookie que el resto de la API (sesión del deco vía KaonOrangeCheck); en Infinity
-     * la cuenta ZapTV. Si Orange rechaza la sesión STB para nPVR, el error de Orange se muestra tal cual.
+     * 0.9.1.2 (B35): SIEMPRE con la cuenta ZapTV (login de Ajustes). r908: con la sesión del deco KAON Orange responde
+     * «Got request without identification cookie. Please login.», así que la sesión del deco no sirve para grabar.
      */
     fun orderRecording(programExternalId: String): String {
-        val ext = getJson(API_RTV + "GetExtendedProgram?client=json&program_external_id=${enc(programExternalId)}", "Programa")
+        val ext = getJsonAccount(API_RTV + "GetExtendedProgram?client=json&program_external_id=${enc(programExternalId)}", "Programa")
         val id = ext.optJSONObject("response")?.opt("id")?.toString()?.takeIf { it.isNotBlank() && it != "null" }
             ?: throw OrangeException("Programa: Orange no devolvió el identificador")
-        val r = getJson(API_RTV + "OrderRecording?client=json&program_id=${enc(id)}&recursive=false&allow_scheduling_over_quota=false", "Grabación")
+        val r = getJsonAccount(API_RTV + "OrderRecording?client=json&program_id=${enc(id)}&recursive=false&allow_scheduling_over_quota=false", "Grabación")
         return r.optJSONObject("response")?.optString("message").orEmpty()
     }
 

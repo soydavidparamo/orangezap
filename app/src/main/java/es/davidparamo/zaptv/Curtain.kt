@@ -98,7 +98,13 @@ class Curtain(c: Context) : FrameLayout(c) {
     /** Error o aviso (sin derechos, sin señal, sin sesión): la barra se para y queda el mensaje. */
     fun message(msg: String) {
         removeCallbacks(showLoader)
-        if (visibility != VISIBLE) { visibility = VISIBLE; alpha = 0f; animate().alpha(1f).setStartDelay(0).setDuration(140).start() }
+        // 0.9.1.2: si llegaba durante el fundido de salida (revealed), la salida seguía y el mensaje acababa GONE
+        if (visibility != VISIBLE || revealed) {
+            val from = if (visibility == VISIBLE) alpha else 0f
+            revealed = false; token++
+            animate().cancel(); visibility = VISIBLE; alpha = from
+            animate().alpha(1f).setStartDelay(0).setDuration(140).start()
+        }
         loaderBox.stop()
         track.visibility = INVISIBLE
         loaderBox.visibility = VISIBLE; loaderBox.alpha = 1f

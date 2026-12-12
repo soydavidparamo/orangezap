@@ -124,6 +124,12 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     /** Pedido de lista PiP en curso (la lista se carga en otro hilo): un zapping o un panel la invalidan. */
     private var pickerReq = 0
     private var mainDecoderRecovered = false
+    /** 0.9.1.2 (B36): hora del último tuneCurrent. Durante [ZAP_QUIET_MS] no sale la pastilla «Cargando…» arriba. */
+    private var zapAt = 0L
+    private var topDiagPending = false
+    /** 0.9.1.2 (B34): pares principal|PiP que en KAON no consiguen decodificador (sesión): no se reintentan. */
+    private val pipNoDecPairs = HashSet<String>()
+    private fun pipPair(pipId: String?) = "${channels.getOrNull(idx)?.id}|${pipId}"
 
     private val pipWatch = Runnable {
         if (pip != null && !pipReady) {
@@ -204,6 +210,8 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         t0 = SystemClock.uptimeMillis()
+        // 0.9.1.2 (B34): el bloqueo global del PiP en KAON (0.9.1.1) se retira: ahora es por par y por sesión
+        if (Prefs.pipBlockedKaon(this)) { Prefs.setPipBlockedKaon(this, false); Log.i(PIP_TAG, "bloqueo global de PiP en KAON (0.9.1.1) retirado") }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
         // Ventana translúcida como en la 0.7.0 (plano de vídeo hardware + tunneling): nada opaco en la ventana; la carga
@@ -443,10 +451,11 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             Log.i("ZapTV", "tv.onVideoUnavailable reason=$reason")
             tvVideoNow = false
             if (ottMode) return
+            if (pipMainLost("IPTV reason=" + reason)) return
             if (reason == TvInputManager.VIDEO_UNAVAILABLE_REASON_TUNING || reason == TvInputManager.VIDEO_UNAVAILABLE_REASON_BUFFERING) armTvStall()
             when (reason) {
                 TvInputManager.VIDEO_UNAVAILABLE_REASON_TUNING, TvInputManager.VIDEO_UNAVAILABLE_REASON_BUFFERING ->
-                    if (videoOk) status.show("Cargando…", loading = true) // la primera carga la cubre la cortina
+                    if (videoOk) showBuffering("tv reason=${reason}") // la primera carga la cubre la cortina
                 // 9 = VIDEO_UNAVAILABLE_REASON_CAS_NO_LICENSE (API 30+). El input de Sagemcom lo manda cuando Viaccess
                 // responde DENIED_NO_RIGHT (eVA_UI_DESCRAMBLING_KO_NO_RIGHT_EVENT) para la emisión IPTV, aunque el canal
                 // esté contratado en OTT. No es inequívoco: reintento y, si sigue, OTT transparente.
@@ -461,6 +470,26 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             if (type == TvTrackInfo.TYPE_AUDIO && defaultAudio == null && trackId != null) defaultAudio = trackId
             refreshActiveStates()
         }
+    }
+
+    /**
+     * 0.9.1.2 (B34, r908 «principal IPTV vídeo=false mientras PiP»): en KAON, si el principal IPTV se queda sin imagen
+     * con un PiP abierto (el PiP le quitó el decodificador), se cierra el PiP, se recuerda el par y se resintoniza el
+     * principal: la pantalla grande no se queda en negro por el PiP. Una vez por zapping.
+     */
+    private fun pipMainLost(why: String): Boolean {
+        if (!Deco.isKaon || pip == null || mainDecoderRecovered || !videoOk) return false
+        if (SystemClock.uptimeMillis() - zapAt < ZAP_QUIET_MS) return false
+        val ch = channels.getOrNull(idx) ?: return false
+        mainDecoderRecovered = true
+        val pid = pipChannel?.id
+        Log.w(PIP_TAG, "principal " + ch.id + " sin imagen (" + why + ") con PiP " + pid + ": cierro el PiP y resintonizo el principal")
+        pipNoDecPairs += pipPair(pid)
+        pipTo(PipState.FAILED, "principal sin imagen")
+        stopPip(animated = false)
+        hint.show("PiP cerrado: este deco no puede mostrar " + ch.name + " y el PiP a la vez", 3500)
+        ui.postDelayed({ if (!ottMode && channels.getOrNull(idx)?.id == ch.id) retune(ch) }, 600)
+        return true
     }
 
     /** CAS sin derechos en IPTV: 1 reintento del tune; después la emisión OTT del mismo canal (o su variante HD). */
@@ -503,14 +532,16 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         val k = channels.indexOfFirst { it.id != ch.id && it.name.replace("HD", "", true).trim().equals(base, true) }
         if (k < 0) return false
         Log.i("ZapTV", "${ch.name} sin derechos: variante ${channels[k].name}")
-        status.show("${ch.name} no disponible: ${channels[k].name}", autoClearMs = 3000)
         zapTo(k)
+        status.show("${ch.name} no disponible: ${channels[k].name}", autoClearMs = 3000)
         return true
     }
 
     /** Primer fotograma del principal (IPTV u OTT): fuera la cortina y lo que estuviera pendiente. */
     private fun firstFrame() {
         curtain.reveal()
+        status.videoReady()
+        if (topDiagPending) { topDiagPending = false; ui.postDelayed({ if (!isFinishing) logTopOverlays("zapping " + channels.getOrNull(idx)?.id) }, 1500) }
         if (!perfVideoLogged) { perfVideoLogged = true; Log.i(PERF, "onCreate -> primer fotograma de vídeo: ${SystemClock.uptimeMillis() - t0} ms") }
         pendingPicker?.let { (id, type) ->
             pendingPicker = null
@@ -525,6 +556,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
                 ch == null || ch.id == main?.id -> Log.i(PIP_TAG, "pendiente ${pp.id} (${pp.why}) descartado: es el principal")
                 pp.mainId != main?.id -> Log.i(PIP_TAG, "pendiente ${pp.id} (${pp.why}) descartado: era para ${pp.mainId}, principal ${main?.id}")
                 age > PIP_PENDING_MS -> Log.i(PIP_TAG, "pendiente ${pp.id} (${pp.why}) descartado: caducado (${age} ms)")
+                Deco.isKaon && pipPair(pp.id) in pipNoDecPairs -> Log.i(PIP_TAG, "pendiente " + pp.id + " descartado: par sin decodificador en KAON")
                 else -> {
                     val g = pipGen
                     ui.postDelayed({ if (pipGen == g && pip == null && channels.getOrNull(idx)?.id == pp.mainId) startPip(ch, origin = pp.why) }, 400)
@@ -545,6 +577,8 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         tsStart = 0; tsCurrent = 0; tsStartRaw = 0; tsCurrentRaw = 0; tsRelative = false; relBase = Long.MAX_VALUE
         ui.removeCallbacks(watchdog)
         seekOsd.out(); subs.visibility = View.GONE
+        // 0.9.1.2 (B36): fuera cualquier pastilla del canal anterior («Cargando…», «Canal N», errores) al sintonizar
+        zapAt = SystemClock.uptimeMillis(); status.show(null); topDiagPending = true
         curtain.channel(ch)
         pipBeforeTune(ch)
         if (ch.ott) { // el input de Sagemcom no resuelve canales OTT: SIEMPRE reproductor propio
@@ -654,7 +688,34 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     }
     override fun onOttPlaying() { videoOk = true; status.videoReady(); if (!startOverLoading) seekOsd.doneLoading(); firstFrame() }
     override fun onOttTracks() { if (defaultAudio == null) defaultAudio = ottP?.audioTracks()?.firstOrNull { it.selected }?.let { "${it.group}:${it.index}" }; refreshActiveStates() }
-    override fun onOttBuffering() { if (videoOk && !paused && trick == 0 && !startOverLoading && pendingShift == 0) status.show("Cargando…", autoClearMs = 6000, loading = true) }
+    override fun onOttBuffering() { if (videoOk && !paused && trick == 0 && !startOverLoading && pendingShift == 0) showBuffering("ott") }
+
+    /**
+     * 0.9.1.2 (B36, «barra negra traslúcida arriba al cambiar de canal»): la pastilla «Cargando…» (StatusPill, negro 70 %,
+     * arriba a la derecha) salía en los zappings por los avisos de búfer que llegan justo después del primer fotograma
+     * (o tardíos del canal anterior). Ya no se enseña mientras la cortina tapa la pantalla ni en los primeros
+     * [ZAP_QUIET_MS] tras sintonizar: solo un búfer real con el canal ya asentado.
+     */
+    private fun showBuffering(why: String) {
+        val quiet = SystemClock.uptimeMillis() - zapAt < ZAP_QUIET_MS
+        if (quiet || (curtain.visibility == View.VISIBLE && !curtain.revealed)) { Log.i(KEY, "búfer (${why}) en zapping: sin pastilla"); return }
+        status.show("Cargando…", autoClearMs = 6000, loading = true)
+    }
+
+    /** 0.9.1.2 (B36): diagnóstico tras cada zapping: qué vistas quedan visibles en la franja superior (log ZapTV-TOP). */
+    private fun logTopOverlays(why: String) {
+        val lim = dp(160)
+        val vis = ArrayList<String>()
+        for (i in 0 until root.childCount) {
+            val v = root.getChildAt(i)
+            if (v.visibility != View.VISIBLE || v.alpha < 0.02f || v.height <= 0 || v.top >= lim) continue
+            if (v === tv || v === ottSurface) continue
+            val bg = (v.background as? android.graphics.drawable.ColorDrawable)?.color?.let { Integer.toHexString(it) } ?: v.background?.javaClass?.simpleName ?: "-"
+            val txt = if (v is TextView) " «" + v.text.toString().take(24) + "»" else ""
+            vis += v.javaClass.simpleName + "[" + v.left + "," + v.top + "-" + v.right + "," + v.bottom + " a=" + String.format(Locale.ROOT, "%.2f", v.alpha) + " bg=" + bg + txt + "]"
+        }
+        Log.i(TOP_TAG, why + ": " + (if (vis.isEmpty()) "nada arriba" else vis.joinToString(" ")) + " cortina=" + curtain.visibility + "/" + String.format(Locale.ROOT, "%.2f", curtain.alpha))
+    }
     override fun onOttCues(text: CharSequence?) {
         if (text == null) { subs.visibility = View.GONE; return }
         subs.text = text; subs.visibility = View.VISIBLE
@@ -697,6 +758,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             // 0.9.0.1: fallo del decodificador del principal con un PiP abierto (0.9.0: Neox negro con La 1 UHD en el PiP):
             // se cierra el PiP (libera su decodificador) y se recupera el principal una vez, sin ir a Orange
             mainDecoderRecovered = true
+            if (Deco.isKaon) pipNoDecPairs += pipPair(pipChannel?.id)
             Log.w(PIP_TAG, "principal ${ch.id} falla ($msg) con PiP ${pipChannel?.id}: cierro el PiP y recupero el principal")
             stopPip(animated = false)
             status.show("Recuperando ${ch.name}…", loading = true)
@@ -1513,7 +1575,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             closePanel(); zapTo(k)
         }
         override fun record(ch: Channel, p: Program) = confirmRecording(ch, p)
-        override fun canPip(ch: Channel) = ch.usable && OrangeSession.available(this@PlayerActivity) && !Prefs.pipBlockedKaon(this@PlayerActivity)
+        override fun canPip(ch: Channel) = ch.usable && OrangeSession.available(this@PlayerActivity)
         /** Botón PiP como interruptor: activo = cerrar; en el canal de la pantalla grande sin PiP = elegir canal. */
         override fun pip(ch: Channel) {
             val isMain = ch.id == channels.getOrNull(idx)?.id
@@ -1734,7 +1796,8 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     }
 
     private fun confirmRecording(ch: Channel, p: Program) {
-        if (!OrangeSession.available(this)) { status.show("Para grabar, inicia sesión de Orange TV en Ajustes de ZapTV"); return }
+        // 0.9.1.2 (B35): nPVR exige la cuenta ZapTV (Ajustes); en KAON la sesión del deco NO basta (r908: «Please login»)
+        if (!OrangeAccount.configured(this)) { Log.i(KEY, "Grabar sin cuenta ZapTV: aviso de login"); hint.show(OrangeApi.RECORD_LOGIN_MSG, 4500); return }
         banner.setInteractive(false)
         val v = ConfirmView(this, "¿Grabar «${p.title}»?",
             (ch.lcn?.let { "$it · " } ?: "") + ch.name + "  ·  ${Ui.hm(p.startMs)} – ${Ui.hm(p.endMs)}",
@@ -1754,7 +1817,11 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
                 val msg = try {
                     val m = OrangeApi(this).orderRecording(pid)
                     "Grabación programada: ${p.title}" + if (m.isNotBlank() && m.length < 80) " ($m)" else ""
-                } catch (e: Exception) { "No se pudo grabar: ${e.message ?: e.javaClass.simpleName}" }
+                } catch (e: Exception) {
+                    val em = e.message ?: e.javaClass.simpleName
+                    if (em == OrangeApi.RECORD_LOGIN_MSG || em.contains("Please login", true) || em.contains("identification cookie", true)) OrangeApi.RECORD_LOGIN_MSG
+                    else "No se pudo grabar: ${em}"
+                }
                 ui.post { if (!isFinishing) status.show(msg, autoClearMs = 5000) }
             }.start()
         }
@@ -1770,8 +1837,9 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
      */
     private fun startPip(ch: Channel, surfaceOnly: Boolean = false, origin: String) {
         if (!OrangeSession.available(this)) { hint.show("Para el PiP inicia sesión de Orange TV en Ajustes"); return }
-        if (Prefs.pipBlockedKaon(this)) { hint.show("PiP no disponible en este deco (sin segundo decodificador)"); return }
         val main = channels.getOrNull(idx)
+        // 0.9.1.2 (B34): ya no se bloquea el PiP de todo el deco tras un fallo; solo el par principal|PiP que lo dio
+        if (Deco.isKaon && pipPair(ch.id) in pipNoDecPairs) { hint.show("PiP no disponible con " + (main?.name ?: "este canal") + " en grande: este deco no puede con los dos a la vez", 3000); return }
         if (ch.id == main?.id) { hint.show("${ch.name} ya está en la pantalla grande"); return }
         val retry = origin == RETRY
         if (!mainReady()) {
@@ -1816,9 +1884,19 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
                 if (msg == OttPlayer.PIP_NO_DECODER) {
                     if (Deco.isKaon) {
                         Log.w(PIP_TAG, "KAON HW: el 2.º reproductor no obtiene decodificador (límite Broadcom/Quber); no es el candado de cuenta")
-                        Prefs.setPipBlockedKaon(this@PlayerActivity, true)
+                        // 0.9.1.2: UN reintento a los 1,5 s (el decodificador del PiP anterior o del zapping puede tardar en
+                        // liberarse); si repite, se recuerda el par en esta sesión. Nunca se bloquea el PiP de todo el deco.
+                        if (!pipRetried && mainReady() && pipChannel?.id == ch.id) {
+                            pipRetried = true
+                            Log.i(PIP_TAG, "KAON: reintento del PiP " + ch.id + " en 1,5 s")
+                            stopPip(animated = false)
+                            val g = pipGen
+                            ui.postDelayed({ if (pipGen == g && pip == null && mainReady()) startPip(ch, surfaceOnly = !texture, origin = RETRY) }, 1500)
+                            return
+                        }
+                        pipNoDecPairs += pipPair(ch.id)
                     }
-                    failPip(if (Deco.isKaon) "PiP no disponible: este deco solo puede decodificar un vídeo a la vez" else "PiP no disponible ahora: el decodificador de vídeo está ocupado"); return
+                    failPip(if (Deco.isKaon) "PiP no disponible con este canal en grande: este deco no puede decodificar los dos a la vez" else "PiP no disponible ahora: el decodificador de vídeo está ocupado"); return
                 }
                 if (msg == OttPlayer.FROZEN) { failPip("PiP cerrado: la imagen de ${ch.name} se ha congelado"); return }
                 if (texture && !pipRetried && mainReady() && !msg.startsWith(OttPlayer.SOURCE_PREFIX) && msg != OttPlayer.FROZEN && pipChannel?.id == ch.id) {
@@ -2071,6 +2149,8 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         private const val PIP_PICKER = "pipPicker"
         /** Origen de los reintentos internos del PiP (textura -> SurfaceView). */
         private const val RETRY = "reintento"
+        private const val ZAP_QUIET_MS = 4_000L
+        private const val TOP_TAG = "ZapTV-TOP"
         private const val TV_STALL_MS = 9_000L
         private val CORNERS = arrayOf("Arriba izquierda", "Arriba derecha", "Abajo izquierda", "Abajo derecha")
         private val MEDIA = setOf(
