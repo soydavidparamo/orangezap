@@ -38,6 +38,13 @@ object Ui {
     const val FILL = 0x33FFFFFF          // blanco 20 %: botones, pistas de progreso, celdas
     const val STROKE = 0x33FFFFFF
     const val ANIM_MS = 160L
+    // 0.9.2 (Figma «Propuesta 0.9.2», tokens v092/*)
+    const val ACCENT_ON_FOCUS = 0xFFB34700.toInt() // naranja sobre la fila/botón blanco de foco (≈5,5:1)
+    const val SELECTED_FILL = 0x1FFFFFFF          // seleccionado/actual sin foco (antes TAB_SELECTED 40 %, se confundía con el foco)
+    const val NOTICE_BG = 0xE6101218.toInt()       // fondo del sistema de avisos y paneles de acción
+    const val ERROR = 0xFFFF5A4E.toInt()
+    const val FOCUS_OUT_MS = 120L
+    const val LONG_PRESS_MS = 400L                 // umbral único de pulsación larga (M9)
 
     private var regular: Typeface? = null
     private var bold: Typeface? = null
@@ -80,7 +87,7 @@ object Ui {
     }
 
     /** Marca de canal OTT (Figma: Inter Bold 16 px, negro 60 %, radio 8, relleno 8×2). */
-    fun ottBadge(c: Context): View = text(c, "OTT", 8f, Color.WHITE, true).apply {
+    fun ottBadge(c: Context): View = text(c, "OTT", 10f, Color.WHITE, true).apply {
         setPadding(c.dp(4), c.dp(1), c.dp(4), c.dp(1)); background = rounded(0x99000000.toInt(), c.dpf(4f))
     }
 
@@ -196,7 +203,7 @@ object Ui {
         private val radius = PILL
         private val iconDp = if (iconSizeDp > 0) iconSizeDp else if (large) 20 else 18 // Material Symbols: mismo tamaño óptico en toda la app
         /** Solo icono (estrella, PiP, audio, subtítulos…): el icono se pinta centrado en ambos ejes (no como compound a la izquierda). */
-        private val iconOnly = label.isEmpty()
+        private var iconOnly = label.isEmpty()
         private var centerIcon: Drawable? = null
         /** Estado activo (PiP en marcha, subtítulos activados, audio cambiado): null = inactivo, "" = punto de acento, texto = etiqueta breve ("ES"). */
         private var badge: String? = null
@@ -207,7 +214,15 @@ object Ui {
         private val badgeRect = android.graphics.RectF()
         /** 0.8.12: pestaña elegida sin foco (sistema de pestañas de la pantalla principal, Figma 5-122). */
         var selectedTab = false
-            set(v) { field = v; if (!isFocused) background = rounded(if (v) TAB_SELECTED else FILL, radius) }
+            set(v) { field = v; if (!isFocused) background = rounded(if (v) SELECTED_FILL else FILL, radius); invalidate() }
+        /** 0.9.2 (#3): botón solo-icono que enseña su etiqueta al enfocarse (se expande). */
+        var focusLabel: String? = null
+            set(v) { field = v; applyLabel(isFocused) }
+        /** 0.9.2 (M14): marca «Requiere cuenta» con candado antes de pulsar (Grabar sin cuenta ZapTV). */
+        var requiresAccount = false
+            set(v) { if (field != v) { field = v; applyLabel(isFocused) } }
+        private var baseLabel: String = label
+        private val selPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
         var enabledAction = true
             set(v) { field = v; isFocusable = v; alpha = if (v) 1f else 0.4f }
 
@@ -229,8 +244,9 @@ object Ui {
             shadow(this)
             setIcon(false)
             setOnFocusChangeListener { v, f ->
-                background = rounded(if (f) Color.WHITE else if (selectedTab) TAB_SELECTED else FILL, radius)
+                background = rounded(if (f) Color.WHITE else if (selectedTab) SELECTED_FILL else FILL, radius)
                 setTextColor(if (f) Color.BLACK else TEXT)
+                applyLabel(f)
                 setIcon(f)
                 // foco: rebote leve de escala y la sombra crece (elevación); al salir, vuelta suave
                 // 0.8.9: sin capa hardware (recortaba el icono, la insignia y la sombra a los límites del botón mientras
@@ -239,8 +255,9 @@ object Ui {
                 v.animate().cancel()
                 val s = if (f) focusScale() else 1f
                 v.animate().scaleX(s).scaleY(s)
-                    .translationZ(if (f) context.dpf(10f) else 0f).setStartDelay(0).setDuration(if (f) 180 else 120)
-                    .setInterpolator(if (f) BOUNCE else FOSI).start()
+                    .translationZ(if (f) context.dpf(10f) else 0f).setStartDelay(0).setDuration(if (f) ANIM_MS else FOCUS_OUT_MS)
+                    .setInterpolator(FOSI).start() // 0.9.2 (M4): sin rebote, 160/120 ms
+
             }
         }
 
@@ -249,6 +266,28 @@ object Ui {
             val d = icon(context, iconRes, iconDp, if (focused) Color.BLACK else TEXT)
             if (iconOnly) { centerIcon = d; setCompoundDrawablesRelative(null, null, null, null); invalidate() }
             else setCompoundDrawablesRelative(d, null, null, null)
+        }
+
+        /** Texto visible según foco: etiqueta de foco (#3) y marca «Requiere cuenta» (M14). */
+        private fun applyLabel(focused: Boolean) {
+            val fl = focusLabel
+            if (fl != null) {
+                iconOnly = !focused
+                compoundDrawablePadding = if (focused) context.dp(8) else 0
+                setPadding(if (focused) context.dp(16) else 0, 0, if (focused) context.dp(16) else 0, 0)
+                text = if (focused) fl else ""
+                setIcon(focused)
+                return
+            }
+            if (!requiresAccount) { if (text.toString() != baseLabel) text = baseLabel; return }
+            val sb = android.text.SpannableStringBuilder(baseLabel).append("   ")
+            val lock = icon(context, R.drawable.ic_lock, 12, if (focused) 0xFF3A3D4A.toInt() else TEXT_DIM)
+            if (lock != null) { val st = sb.length; sb.append(" "); sb.setSpan(android.text.style.ImageSpan(lock, android.text.style.DynamicDrawableSpan.ALIGN_CENTER), st, st + 1, 0) }
+            val st = sb.length
+            sb.append(" Requiere cuenta")
+            sb.setSpan(android.text.style.RelativeSizeSpan(0.86f), st, sb.length, 0)
+            sb.setSpan(android.text.style.ForegroundColorSpan(if (focused) 0xFF3A3D4A.toInt() else TEXT_DIM), st, sb.length, 0)
+            text = sb
         }
 
         fun setIconRes(r: Int) { if (r == iconRes) return; iconRes = r; setIcon(isFocused) }
@@ -272,6 +311,11 @@ object Ui {
 
         override fun onDraw(canvas: android.graphics.Canvas) {
             super.onDraw(canvas)
+            if (selectedTab) { // 0.9.2 (#1/#10): seleccionado = barra naranja bajo el texto, nunca aro blanco
+                selPaint.color = if (isFocused) ACCENT_ON_FOCUS else ACCENT
+                val w = context.dpf(20f); val h = context.dpf(2.5f); val cx = width / 2f; val y = height - context.dpf(4f)
+                canvas.drawRoundRect(cx - w / 2, y - h, cx + w / 2, y, h / 2, h / 2, selPaint)
+            }
             centerIcon?.let { d ->
                 val w = d.bounds.width(); val h = d.bounds.height()
                 canvas.save()
@@ -388,7 +432,7 @@ class ChannelCard(c: Context, val channel: Channel, private val showNumber: Bool
         addView(logoView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply { setMargins(c.dp(16), c.dp(8), c.dp(16), c.dp(bottomPad)) })
         addView(nameView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply { setMargins(c.dp(6), 0, c.dp(6), c.dp(if (showNumber) 6 else 0)) })
         if (showNumber) channel.lcn?.let {
-            addView(Ui.text(c, it.toString(), 10f, 0xCCFFFFFF.toInt(), true), LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = c.dp(4) })
+            addView(Ui.text(c, it.toString(), 14f, 0xE6FFFFFF.toInt(), true), LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = c.dp(2) }) // 0.9.2 (#4): 10 → 14 sp
         }
         if (channel.ott) addView(Ui.ottBadge(c), LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, c.dp(5), c.dp(4)) })
         if (!channel.usable) addView(Ui.text(c, "sin id", 9f, Ui.TEXT_DIM), LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = c.dp(3) })

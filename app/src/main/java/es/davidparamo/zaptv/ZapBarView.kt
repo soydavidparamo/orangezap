@@ -83,7 +83,7 @@ class ZapBarView(
         rows.clear(); rowCache.clear(); tabPills.clear()
         firstFocus = null
         pillRow = null
-        val hint = statusLine ?: if (Zapper.orangeInstalled(c)) (if (onBack != null) "Izq./der. elegir · OK abrir · Atrás dos veces salir" else "Izq./der. elegir · OK cambiar · Atrás cerrar")
+        val hint = statusLine ?: if (Zapper.orangeInstalled(c)) (if (onBack != null) "◀ ▶ elegir · OK abrir · Atrás dos veces salir" else "◀ ▶ elegir · OK cambiar · Atrás cerrar")
         else "No se encuentra com.orange.es.stb en este aparato"
         // Cabecera: marca OrangeZap (Figma 42-445) + nombre + ayuda
         content.addView(LinearLayout(c).apply {
@@ -93,7 +93,7 @@ class ZapBarView(
             addView(Ui.spacer(c, c.dp(14), 1))
             addView(Ui.text(c, "OrangeZap", 24f, Ui.TEXT, true))
             addView(Ui.spacer(c, c.dp(14), 1))
-            addView(Ui.text(c, hint, 13f, Ui.TEXT_DIM).apply { setPadding(0, 0, 0, c.dp(3)) })
+            addView(Ui.text(c, hint, 13f, Ui.TEXT_SOFT).apply { setPadding(0, 0, 0, c.dp(3)) }) // 0.9.2 (#4): pista más legible
         })
         content.addView(Ui.spacer(c, 1, c.dp(14)))
 

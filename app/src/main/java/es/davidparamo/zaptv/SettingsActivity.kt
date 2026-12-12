@@ -126,7 +126,7 @@ class SettingsActivity : Activity() {
             isFocusable = true
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             setOnClickListener { onClick() }
-            Ui.applyFocusAnim(this, 1.03f)
+            Ui.applyFocusAnim(this, 1.03f, dimmed = 1f) // 0.9.2 (M6): sin atenuar al 60 % las filas visitadas
             val base = this
             tag = object : FocusAware {
                 override fun onFocus(focused: Boolean) {
