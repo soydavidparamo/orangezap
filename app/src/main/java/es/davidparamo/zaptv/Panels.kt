@@ -111,9 +111,10 @@ class OptionsView(private val a: Activity, title: String = "Opciones") : FrameLa
 }
 
 /** Confirmación en pantalla (p. ej. grabar): título, detalle y dos píldoras; Atrás = cancelar. */
-class ConfirmView(a: Activity, title: String, detail: String, yes: String, yesIcon: Int, private val onYes: () -> Unit, private val onNo: () -> Unit) : FrameLayout(a) {
+class ConfirmView(a: Activity, title: String, detail: String, yes: String, yesIcon: Int, private val onYes: () -> Unit, private val onNo: () -> Unit,
+                  no: String = "Cancelar", noIcon: Int = R.drawable.ic_close, private val focusYes: Boolean = false, titleIcon: Int = 0) : FrameLayout(a) {
     private val bYes = Ui.Pill(a, yes, yesIcon, large = true)
-    private val bNo = Ui.Pill(a, "Cancelar", R.drawable.ic_close, large = true)
+    private val bNo = Ui.Pill(a, no, noIcon, large = true)
     private val card = LinearLayout(a)
     private val tTitle = Ui.text(a, title, 24f, Ui.TEXT, true).apply { maxLines = 2 }
     private val tDetail = Ui.text(a, detail, 14f, Ui.TEXT_DIM).apply { setPadding(0, a.dp(6), 0, a.dp(20)) }
@@ -125,6 +126,7 @@ class ConfirmView(a: Activity, title: String, detail: String, yes: String, yesIc
         card.background = Ui.rounded(0xF214161C.toInt(), a.dpf(20f), Ui.STROKE, a.dp(1))
         card.elevation = a.dpf(16f); Ui.shadow(card)
         card.clipChildren = false; card.clipToPadding = false
+        if (titleIcon != 0) { tTitle.setCompoundDrawablesRelative(Ui.icon(a, titleIcon, 22, Ui.TEXT), null, null, null); tTitle.compoundDrawablePadding = a.dp(10) }
         card.addView(tTitle)
         card.addView(tDetail)
         row.addView(bYes)
@@ -132,14 +134,14 @@ class ConfirmView(a: Activity, title: String, detail: String, yes: String, yesIc
         card.addView(row)
         bYes.onPress { onYes() }
         bNo.onPress { onNo() }
-        addView(card, LayoutParams(a.dp(560), LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        addView(card, LayoutParams(a.dp(600), LayoutParams.WRAP_CONTENT, Gravity.CENTER))
     }
     fun enter() {
         alpha = 0f; animate().alpha(1f).setStartDelay(0).setDuration(140).start()
         card.scaleX = 0.96f; card.scaleY = 0.96f
         card.animate().scaleX(1f).scaleY(1f).setStartDelay(0).setDuration(170).setInterpolator(Ui.DECEL).withLayer().start()
         Ui.stagger(listOf(tTitle, tDetail, row), dxDp = 0f, dyDp = 10f, stepMs = 30, ms = 160)
-        post { bNo.requestFocus() } // por seguridad, el foco empieza en Cancelar
+        post { if (focusYes) bYes.requestFocus() else bNo.requestFocus() } // por seguridad, el foco empieza en Cancelar (0.9.2: los avisos con acción, en la acción)
     }
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE) {

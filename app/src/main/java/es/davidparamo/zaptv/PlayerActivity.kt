@@ -197,7 +197,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             } else if (canPlayOtt()) {
                 Log.w("ZapTV", "IPTV ${ch.id} ${ch.name}: sigue sin imagen; paso a OTT")
                 casOtt = true; ottRetries = 1; playOtt(ch)
-            } else curtain.message("Sin imagen en ${ch.name}")
+            } else curtain.message("No llega imagen de ${ch.name}") // 0.9.2 (#11)
         }
     }
     private var tvVideoNow = false
@@ -460,7 +460,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
                 // responde DENIED_NO_RIGHT (eVA_UI_DESCRAMBLING_KO_NO_RIGHT_EVENT) para la emisión IPTV, aunque el canal
                 // esté contratado en OTT. No es inequívoco: reintento y, si sigue, OTT transparente.
                 9 -> onCasDenied()
-                else -> curtain.message("Sin señal ($reason)")
+                else -> { Log.w("ZapTV", "sin señal: motivo $reason"); curtain.message("No llega imagen de ${channels.getOrNull(idx)?.name ?: "este canal"}") } // 0.9.2 (#11): el código solo al log
             }
         }
         override fun onTimeShiftStatusChanged(inputId: String, status: Int) { tsAvailable = status == TvInputManager.TIME_SHIFT_STATUS_AVAILABLE; if (tsAvailable) applyPendingRestart() }
@@ -517,7 +517,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             playOtt(ch)
             return
         }
-        if (!casVariant(ch)) curtain.message("Este canal no está incluido en tu suscripción")
+        if (!casVariant(ch)) notIncluded(ch)
     }
 
     private fun retune(ch: Channel) {
@@ -751,7 +751,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         if (casOtt && !ch.ott) {
             Log.w("ZapTV", "OTT de respaldo (CAS) no disponible para ${ch.name}: $msg")
             casOtt = false
-            if (!casVariant(ch)) { leaveOtt(); curtain.message("Este canal no está incluido en tu suscripción") }
+            if (!casVariant(ch)) { leaveOtt(); notIncluded(ch) }
             return
         }
         if (ottMode && pip != null && !mainDecoderRecovered && (msg.contains("DECODER", true) || msg == OttPlayer.FROZEN)) {
@@ -791,9 +791,46 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         channels.getOrNull(idx)?.let { if (!it.ott) delegateToOrange(it, why) }
     }
 
+    private var prevIdx = -1
+
+    /**
+     * 0.9.2 (#11/M13): error con salida. El canal no contratado deja de ser un callejón: aviso con
+     * «Siguiente canal» (foco) y «Volver» (canal anterior). Solo si no hay otro panel abierto; CH +/− lo cierran.
+     */
+    private fun notIncluded(ch: Channel) {
+        curtain.message("Este canal no está en tu suscripción")
+        if (panel != null || isFinishing) return
+        val here = idx
+        val v = ConfirmView(this, "Este canal no está en tu suscripción",
+            (ch.lcn?.let { "$it · " } ?: "") + ch.name + " no entra en tu oferta de Orange TV.",
+            "Siguiente canal", R.drawable.ic_skip_next,
+            onYes = { closePanel(); if (idx == here) zapTo(here + 1) },
+            onNo = { closePanel(); if (idx == here && prevIdx >= 0 && prevIdx != here) zapTo(prevIdx) },
+            no = "Volver", noIcon = R.drawable.ic_back, focusYes = true, titleIcon = R.drawable.ic_lock)
+        v.tag = TAG_NOT_INCLUDED
+        addPanel(v, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        v.enter()
+        Log.i(KEY, "no incluido: ${ch.id} ${ch.name} -> aviso con acción")
+    }
+
+    /** 0.9.2 (M14): lo que necesita la cuenta lo dice y lleva a Ajustes (antes, texto de 4,5 s sin salida). */
+    private fun accountNotice(title: String, detail: String) {
+        if (isFinishing) return
+        banner.setInteractive(false)
+        val v = ConfirmView(this, title, detail, "Abrir Ajustes de cuenta", R.drawable.ic_settings,
+            onYes = { closePanel(); startActivity(Intent(this, SettingsActivity::class.java)) },
+            onNo = { closePanel() },
+            no = "Ahora no", noIcon = R.drawable.ic_close, focusYes = true, titleIcon = R.drawable.ic_lock)
+        addPanel(v, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        v.enter()
+    }
+
     private fun zapTo(i: Int) {
         if (channels.isEmpty()) return
-        idx = ((i % channels.size) + channels.size) % channels.size
+        val n = ((i % channels.size) + channels.size) % channels.size
+        if (n != idx) prevIdx = idx
+        if (panel?.tag == TAG_NOT_INCLUDED) closePanel(animated = false)
+        idx = n
         tuneCurrent()
     }
 
@@ -823,6 +860,8 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         if (isMedia(k) && panel !is ConfirmView) { if (down) mediaKey(k, event.repeatCount); return true }
         // OK o Atrás durante el avance/retroceso: reanuda a x1 en ese punto
         if (trick != 0 && (isOk(k) || k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_ESCAPE)) { if (!down) endTrick(resume = true); return true }
+        // 0.9.2: el aviso «no incluido» no bloquea el zapping: CH +/− lo cierran y siguen
+        if (panel?.tag == TAG_NOT_INCLUDED && (k == KeyEvent.KEYCODE_CHANNEL_UP || k == KeyEvent.KEYCODE_CHANNEL_DOWN)) closePanel(animated = false)
         if (panel != null) return super.dispatchKeyEvent(event) // los paneles gestionan sus teclas (Atrás cierra)
         val p = pip
         // 0.8.22: tras un OK largo (talla del PiP) el PiP se recrea fuera del modo control: su OK (repeticiones y
@@ -840,6 +879,8 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             }
             return super.dispatchKeyEvent(event)
         }
+        // 0.9.2 (M1): con dígitos en curso, OK confirma el canal al momento
+        if (isOk(k) && digits.isNotEmpty() && p == null) { if (!down) { ui.removeCallbacks(commitDigits); commitDigits.run() }; return true }
         if (isOk(k)) {
             // 0.8.26 (B8): con el PiP visible, OK largo cambia la talla aunque no estemos en modo control
             // (antes abría el menú de opciones). También cuenta un UP ≥ 400 ms sin repeticiones (mando / adb).
@@ -932,9 +973,12 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     private fun numberKey(d: Int) {
         if (digits.length >= 4) digits = ""
         digits += d
-        status.show("Canal $digits")
+        // 0.9.2 (M1): «Canal 8 · Telemadrid» y confirmación automática si ningún LCN más largo empieza así
+        val exact = channels.firstOrNull { it.lcn?.toString() == digits }
+        val longer = channels.any { val s = it.lcn?.toString(); s != null && s.length > digits.length && s.startsWith(digits) }
+        status.show("Canal $digits" + (exact?.let { " · ${it.name}" } ?: ""))
         ui.removeCallbacks(commitDigits)
-        ui.postDelayed(commitDigits, 1500)
+        ui.postDelayed(commitDigits, if (exact != null && !longer) 600 else 1500)
     }
 
     // ---------- timeshift (teclas multimedia: solo pausa, avance y retroceso) ----------
@@ -1044,7 +1088,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     private fun switchToShiftSource(action: Int): Boolean {
         val ch = channels.getOrNull(idx) ?: return false
         if (ottMode || ch.ott) return false
-        if (!OrangeSession.available(this)) { seekOsd.show(R.drawable.ic_info, "Para pausar o retroceder, inicia sesión de Orange TV en Ajustes", null, false); return true }
+        if (!OrangeSession.available(this)) { accountNotice("Pausar requiere tu cuenta de Orange TV", "Para pausar o retroceder en ${ch.name}, inicia sesión de Orange TV en Ajustes de ZapTV."); return true } // 0.9.2 (M14)
         Log.i(KEY, "IPTV ${ch.id} ${ch.name}: TvView sin timeshift -> fuente OTT para timeshift (acción $action)")
         shiftOtt = true; pendingShift = action; pendingTrick = if (action == 1) 0 else action; videoOk = false; ottRetries = 1 // sin reintento: si falla se vuelve a IPTV
         curtain.channel(ch)
@@ -1797,7 +1841,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
 
     private fun confirmRecording(ch: Channel, p: Program) {
         // 0.9.1.2 (B35): nPVR exige la cuenta ZapTV (Ajustes); en KAON la sesión del deco NO basta (r908: «Please login»)
-        if (!OrangeAccount.configured(this)) { Log.i(KEY, "Grabar sin cuenta ZapTV: aviso de login"); hint.show(OrangeApi.RECORD_LOGIN_MSG, 4500); return }
+        if (!OrangeAccount.configured(this)) { Log.i(KEY, "Grabar sin cuenta ZapTV: aviso con acción"); accountNotice("Grabar requiere tu cuenta de Orange TV", "Para grabar «${p.title}» en tu nube, inicia sesión con tu cuenta de Orange TV en Ajustes de ZapTV."); return } // 0.9.2 (M14)
         banner.setInteractive(false)
         val v = ConfirmView(this, "¿Grabar «${p.title}»?",
             (ch.lcn?.let { "$it · " } ?: "") + ch.name + "  ·  ${Ui.hm(p.startMs)} – ${Ui.hm(p.endMs)}",
@@ -1836,10 +1880,10 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
      * Orange no lo da o el decodificador falla dos veces, se cierra con aviso (nunca queda una ventana negra).
      */
     private fun startPip(ch: Channel, surfaceOnly: Boolean = false, origin: String) {
-        if (!OrangeSession.available(this)) { hint.show("Para el PiP inicia sesión de Orange TV en Ajustes"); return }
+        if (!OrangeSession.available(this)) { accountNotice("El PiP requiere tu cuenta de Orange TV", "Para ver ${ch.name} en la ventana pequeña, inicia sesión de Orange TV en Ajustes de ZapTV."); return } // 0.9.2 (M14)
         val main = channels.getOrNull(idx)
         // 0.9.1.2 (B34): ya no se bloquea el PiP de todo el deco tras un fallo; solo el par principal|PiP que lo dio
-        if (Deco.isKaon && pipPair(ch.id) in pipNoDecPairs) { hint.show("PiP no disponible con " + (main?.name ?: "este canal") + " en grande: este deco no puede con los dos a la vez", 3000); return }
+        if (Deco.isKaon && pipPair(ch.id) in pipNoDecPairs) { hint.show("No hay un segundo decodificador libre con " + (main?.name ?: "este canal") + " en grande · Prueba con otro canal en el PiP", 5000); return } // 0.9.2 (#15)
         if (ch.id == main?.id) { hint.show("${ch.name} ya está en la pantalla grande"); return }
         val retry = origin == RETRY
         if (!mainReady()) {
@@ -1896,7 +1940,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
                         }
                         pipNoDecPairs += pipPair(ch.id)
                     }
-                    failPip(if (Deco.isKaon) "PiP no disponible con este canal en grande: este deco no puede decodificar los dos a la vez" else "PiP no disponible ahora: el decodificador de vídeo está ocupado"); return
+                    failPip(if (Deco.isKaon) "No hay un segundo decodificador libre con este canal en grande · Prueba con otro canal en el PiP" else "PiP no disponible ahora: el decodificador de vídeo está ocupado · Prueba de nuevo en unos segundos"); return // 0.9.2 (#15)
                 }
                 if (msg == OttPlayer.FROZEN) { failPip("PiP cerrado: la imagen de ${ch.name} se ha congelado"); return }
                 if (texture && !pipRetried && mainReady() && !msg.startsWith(OttPlayer.SOURCE_PREFIX) && msg != OttPlayer.FROZEN && pipChannel?.id == ch.id) {
@@ -2137,6 +2181,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     }
 
     companion object {
+        private const val TAG_NOT_INCLUDED = "zaptv-not-included"
         private const val PERF = "ZapTV-PERF"
         private const val KEY = "ZapTV-KEY"
         private const val TRICK_TICK_MS = 250L
