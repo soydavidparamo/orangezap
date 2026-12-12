@@ -294,9 +294,9 @@ class OrangeApi(context: Context) {
 
     /** GetLivePlayingInfo con casToken para el terminal propio (como get_tv_playback_url del addon). */
     /**
-     * "Grabar programa" (grabación en la nube de la cuenta), como order_recording del addon: GetExtendedProgram con el
-     * referenceProgramId de la EPG -> id interno -> OrderRecording. Usa SOLO la sesión propia de ZapTV (cookie del login
-     * hecho por el usuario en Ajustes); nunca la identidad del decodificador. Devuelve el mensaje de Orange (si lo hay).
+     * "Grabar programa" (nPVR en la nube), como order_recording del addon: GetExtendedProgram -> OrderRecording.
+     * 0.9.1.1: en KAON usa la misma cookie que el resto de la API (sesión del deco vía KaonOrangeCheck); en Infinity
+     * la cuenta ZapTV. Si Orange rechaza la sesión STB para nPVR, el error de Orange se muestra tal cual.
      */
     fun orderRecording(programExternalId: String): String {
         val ext = getJson(API_RTV + "GetExtendedProgram?client=json&program_external_id=${enc(programExternalId)}", "Programa")

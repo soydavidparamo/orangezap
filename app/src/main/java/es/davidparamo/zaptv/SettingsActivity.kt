@@ -54,6 +54,9 @@ class SettingsActivity : Activity() {
         action("Cuenta Orange TV (canales OTT y PiP dentro de ZapTV)", (if (OrangeAccount.configured(this)) "sesión guardada" else "sin sesión: los canales OTT y el PiP no están disponibles") + "  ·  OK para abrir") {
             startActivity(Intent(this, LoginActivity::class.java))
         }
+        if (Deco.isKaon && Prefs.pipBlockedKaon(this)) action("PiP en este deco (bloqueado por falta de 2.º decodificador)", "reactivarlo · OK") {
+            Prefs.setPipBlockedKaon(this, false); Toast.makeText(this, "PiP reactivado; si vuelve a fallar se bloqueará otra vez", Toast.LENGTH_LONG).show(); render()
+        }
         toggle("Miniguía superpuesta sobre el directo", Prefs.overlayEnabled(this)) { Prefs.setOverlayEnabled(this, it) }
         val extras = intArrayOf(0, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)
         action("Tecla extra en directo (además de la activación)", (if (Prefs.extraKey(this) == 0) "ninguna" else Prefs.keyName(Prefs.extraKey(this))) + "  ·  OK para cambiar") {

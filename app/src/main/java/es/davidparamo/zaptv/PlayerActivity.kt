@@ -1513,7 +1513,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             closePanel(); zapTo(k)
         }
         override fun record(ch: Channel, p: Program) = confirmRecording(ch, p)
-        override fun canPip(ch: Channel) = ch.usable && OrangeSession.available(this@PlayerActivity)
+        override fun canPip(ch: Channel) = ch.usable && OrangeSession.available(this@PlayerActivity) && !Prefs.pipBlockedKaon(this@PlayerActivity)
         /** Botón PiP como interruptor: activo = cerrar; en el canal de la pantalla grande sin PiP = elegir canal. */
         override fun pip(ch: Channel) {
             val isMain = ch.id == channels.getOrNull(idx)?.id
@@ -1734,7 +1734,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     }
 
     private fun confirmRecording(ch: Channel, p: Program) {
-        if (!OrangeAccount.configured(this)) { status.show("Para grabar, inicia sesión de Orange TV en Ajustes de ZapTV"); return }
+        if (!OrangeSession.available(this)) { status.show("Para grabar, inicia sesión de Orange TV en Ajustes de ZapTV"); return }
         banner.setInteractive(false)
         val v = ConfirmView(this, "¿Grabar «${p.title}»?",
             (ch.lcn?.let { "$it · " } ?: "") + ch.name + "  ·  ${Ui.hm(p.startMs)} – ${Ui.hm(p.endMs)}",
@@ -1770,6 +1770,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
      */
     private fun startPip(ch: Channel, surfaceOnly: Boolean = false, origin: String) {
         if (!OrangeSession.available(this)) { hint.show("Para el PiP inicia sesión de Orange TV en Ajustes"); return }
+        if (Prefs.pipBlockedKaon(this)) { hint.show("PiP no disponible en este deco (sin segundo decodificador)"); return }
         val main = channels.getOrNull(idx)
         if (ch.id == main?.id) { hint.show("${ch.name} ya está en la pantalla grande"); return }
         val retry = origin == RETRY
@@ -1813,8 +1814,11 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
                 Log.w(PIP_TAG, "error canal ${ch.id}: $msg")
                 // 0.9.0.1: sin decodificador libre (BERR_OUT_OF_DEVICE_MEMORY): ni reintento ni SurfaceView, se cierra limpio
                 if (msg == OttPlayer.PIP_NO_DECODER) {
-                    if (Deco.isKaon) Log.w(PIP_TAG, "KAON HW: el 2.º reproductor no obtiene decodificador (límite Broadcom/Quber); no es el candado de cuenta")
-                    failPip(if (Deco.isKaon) "PiP no disponible en este deco: no hay un segundo decodificador libre" else "PiP no disponible ahora: el decodificador de vídeo está ocupado"); return
+                    if (Deco.isKaon) {
+                        Log.w(PIP_TAG, "KAON HW: el 2.º reproductor no obtiene decodificador (límite Broadcom/Quber); no es el candado de cuenta")
+                        Prefs.setPipBlockedKaon(this@PlayerActivity, true)
+                    }
+                    failPip(if (Deco.isKaon) "PiP no disponible: este deco solo puede decodificar un vídeo a la vez" else "PiP no disponible ahora: el decodificador de vídeo está ocupado"); return
                 }
                 if (msg == OttPlayer.FROZEN) { failPip("PiP cerrado: la imagen de ${ch.name} se ha congelado"); return }
                 if (texture && !pipRetried && mainReady() && !msg.startsWith(OttPlayer.SOURCE_PREFIX) && msg != OttPlayer.FROZEN && pipChannel?.id == ch.id) {

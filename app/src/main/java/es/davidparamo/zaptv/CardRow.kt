@@ -113,7 +113,7 @@ class FocusFicha(c: Context, private val actions: BannerActions?, private val on
         bPip.enabledAction = act != null && act.canPip(channel)
         bAudio.enabledAction = channel.usable; bSubs.enabledAction = channel.usable
         bRestart.enabledAction = p != null && act != null && act.canRestart(channel, p)
-        bRecord.enabledAction = p != null && p.endMs > System.currentTimeMillis() && OrangeAccount.configured(context)
+        bRecord.enabledAction = p != null && p.endMs > System.currentTimeMillis() && OrangeSession.available(context)
         bU7d.enabledAction = act != null && act.canCatchup(channel)
         ActiveStates.apply(act, channel, bPip, bAudio, bSubs)
         if (!inButtons) buttons.forEach { it.isFocusable = false }

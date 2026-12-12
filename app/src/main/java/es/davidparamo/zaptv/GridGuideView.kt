@@ -192,7 +192,7 @@ class GridGuideView(
         else Ui.settle(listOf(dHead, dTitle, dTime, dDesc))
         lastSelAt = t
         bRestart.enabledAction = p != null && act != null && act.canRestart(ch, p)
-        bRecord.enabledAction = act != null && p != null && p.endMs > System.currentTimeMillis() && OrangeAccount.configured(c)
+        bRecord.enabledAction = act != null && p != null && p.endMs > System.currentTimeMillis() && OrangeSession.available(c)
         bU7d.enabledAction = act != null && act.canCatchup(ch)
         if (!inButtons) allButtons.forEach { it.isFocusable = false }
         ui.removeCallbacks(pending); ui.postDelayed(pending, 90)

@@ -61,6 +61,10 @@ object Prefs {
 
     /** Canales cuyo PiP necesita decodificador seguro (SurfaceView); el resto va a TextureView. Se aprende al usarlo. */
     fun pipSecure(c: Context, id: String) = sp(c).getStringSet("pipSecure", emptySet())!!.contains(id)
+
+    /** 0.9.1.1: en KAON, tras PIP_NO_DECODER se desactiva el PiP (límite HW); se puede reactivar borrando datos o desde Ajustes. */
+    fun pipBlockedKaon(c: Context) = Deco.isKaon && sp(c).getBoolean("pip_blocked_kaon", false)
+    fun setPipBlockedKaon(c: Context, v: Boolean) { if (Deco.isKaon) sp(c).edit().putBoolean("pip_blocked_kaon", v).apply() }
     fun setPipSecure(c: Context, id: String) {
         val s = HashSet(sp(c).getStringSet("pipSecure", emptySet())!!); if (s.add(id)) sp(c).edit().putStringSet("pipSecure", s).apply()
     }

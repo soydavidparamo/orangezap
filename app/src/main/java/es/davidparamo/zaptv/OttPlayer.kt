@@ -365,6 +365,11 @@ class OttPlayer(context: Context, private val surface: android.view.View, privat
         readySent = false
         ffLogged = false
         tSrc = android.os.SystemClock.elapsedRealtime()
+        if (pip && Deco.isKaon && !lowest) {
+            // 0.9.1.1: en KAON arrancar ya en la pista mínima del PiP (menos memoria de vídeo; r907 pasó con 854x480 software,
+            // pero el by-eye de David chocó con DECODER_INIT_FAILED en otros pares principal/PiP).
+            lowest = true
+        }
         if (pip) Log.i(tag, "canal $id: inicio PiP ${src.mime} drm=${src.token != null} pistaMinima=$lowest")
         val dsf = DefaultHttpDataSource.Factory()
             .setUserAgent(OrangeApi.UA)
