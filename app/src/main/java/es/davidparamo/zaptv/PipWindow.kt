@@ -93,7 +93,7 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
     // ── sombra, velo, marco, audio ──
     private val shadow = ShadowView(c)
     private val veil = Ui.text(c, "Cargando…", S.VEIL_TEXT_PX / density, S.VEIL_TEXT_COLOR, true).apply {
-        gravity = Gravity.CENTER; background = Ui.rounded(S.VEIL_COLOR, fx(S.R_VIDEO))
+        gravity = Gravity.CENTER; background = Ui.rounded(S.VEIL_COLOR, fx(S.R_VIDEO)); setPadding(24, 0, 24, 0); setLineSpacing(0f, 1.1f)
     }
     private val frame = FrameView(c)
     private val audio = ImageView(c).apply {
@@ -259,9 +259,13 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
 
     private fun scheduleFold() { removeCallbacks(toFolded); postDelayed(toFolded, S.ANIM_MS + S.T_HOLD) }
 
+    /** 0.9.2 (#15/M7): la espera larga del PiP lo dice (antes «Cargando…» indefinido). */
+    private val slowVeil = Runnable { if (veil.visibility == VISIBLE) veil.text = "Sigue cargando…\nPuede que este canal no pueda ir en el PiP a la vez que el principal" }
+
     fun setLoading(on: Boolean) {
         veil.animate().cancel()
-        if (on) { veil.visibility = VISIBLE; veil.alpha = 1f; return }
+        removeCallbacks(slowVeil)
+        if (on) { veil.text = "Cargando…"; veil.visibility = VISIBLE; veil.alpha = 1f; postDelayed(slowVeil, 4000); return }
         // 6.1B → 6.2A: el velo (ausente en 6.2A) se funde mientras salen los paneles (lineal: alfa sin rebote)
         veil.animate().alpha(0f).setStartDelay(0).setDuration(S.ANIM_MS).setInterpolator(null)
             .withEndAction { veil.visibility = GONE }.start()

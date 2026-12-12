@@ -33,7 +33,7 @@ object PipSpec {
 
     // ── Velo «Cargando…» y botón de audio ──
     const val VEIL_COLOR = 0xFF101218.toInt()
-    const val VEIL_TEXT_PX = 22f
+    const val VEIL_TEXT_PX = 28f // 0.9.2 (#4/#15): 11 → 14 dp
     const val VEIL_TEXT_COLOR = 0xB3FFFFFF.toInt()
     const val AUDIO = 52f
     const val AUDIO_INSET = 24f            // desde el borde superior y derecho de la ventana
