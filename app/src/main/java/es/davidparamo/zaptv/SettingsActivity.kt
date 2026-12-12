@@ -23,7 +23,7 @@ class SettingsActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // margen sin recorte para que la fila enfocada (escala 1,03 + sombra) no se corte en los bordes al desplazar
-        val scroll = ScrollView(this).apply { setBackgroundColor(Ui.BG_DARK); isVerticalScrollBarEnabled = false; setPadding(0, dp(24), 0, dp(24)); clipToPadding = false; clipChildren = false }
+        val scroll = ScrollView(this).apply { setBackgroundColor(Ui.BG_DARK); isVerticalScrollBarEnabled = true; isScrollbarFadingEnabled = false; scrollBarStyle = android.view.View.SCROLLBARS_INSIDE_INSET /* #12: indicador de scroll */; setPadding(0, dp(24), 0, dp(24)); clipToPadding = false; clipChildren = false }
         list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             clipChildren = false; clipToPadding = false
@@ -126,7 +126,7 @@ class SettingsActivity : Activity() {
             isFocusable = true
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             setOnClickListener { onClick() }
-            Ui.applyFocusAnim(this, 1.03f, dimmed = 1f) // 0.9.2 (M6): sin atenuar al 60 % las filas visitadas
+            Ui.applyFocusAnim(this, V092.SCALE_ROW, dimmed = 1f, liftDp = 0f) // 0.9.2 (M6) · 0.9.2.1 (M4/M5): fila 1,02 sin sombra
             val base = this
             tag = object : FocusAware {
                 override fun onFocus(focused: Boolean) {
@@ -140,11 +140,42 @@ class SettingsActivity : Activity() {
 
     private fun action(title: String, value: String, onClick: () -> Unit) = list.addView(row(title, value, onClick))
 
+    /**
+     * 0.9.2.1 (crítica #12): interruptor visible a la derecha (pista naranja + «Sí» / gris + «No»), título corto y la
+     * explicación entre paréntesis como descripción secundaria en gris.
+     */
     private fun toggle(title: String, on: Boolean, set: (Boolean) -> Unit) {
-        action(title, if (on) "Activado" else "Desactivado") {
-            val idx = list.indexOfChild(currentFocus)
-            set(!on); focusIndex = idx; render()
+        val c = this
+        val k = title.indexOf(" (")
+        val head = if (k > 0) title.substring(0, k) else title
+        val desc = if (k > 0) title.substring(k + 2).trimEnd(')') else null
+        val t1 = Ui.text(c, head, 18f, Ui.TEXT, true)
+        val t2 = desc?.let { Ui.text(c, it, 14f, Ui.TEXT_DIM).apply { maxLines = 2; setSingleLine(false) } }
+        val state = Ui.text(c, if (on) "Sí" else "No", 16f, Ui.TEXT, true)
+        val track = android.widget.FrameLayout(c)
+        val knob = View(c).apply { background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(Color.WHITE) } }
+        track.addView(knob, android.widget.FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER_VERTICAL or (if (on) Gravity.END else Gravity.START)).apply { setMargins(dp(4), 0, dp(4), 0) })
+        val row = LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(26), dp(14), dp(26), dp(14))
+            background = Ui.rounded(0x22FFFFFF, Ui.PILL); isFocusable = true; isClickable = true
+            addView(LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; addView(t1); t2?.let { addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) }) } }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(state, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(10); leftMargin = dp(16) })
+            addView(track, LinearLayout.LayoutParams(dp(52), dp(28)))
+            setOnClickListener { val idx = list.indexOfChild(currentFocus); set(!on); focusIndex = idx; render() }
+            Ui.applyFocusAnim(this, V092.SCALE_ROW, dimmed = 1f, liftDp = 0f)
+            val base = this
+            fun paint(f: Boolean) {
+                base.background = Ui.rounded(if (f) Color.WHITE else 0x22FFFFFF, Ui.PILL)
+                t1.setTextColor(if (f) Color.BLACK else Ui.TEXT); state.setTextColor(if (f) Color.BLACK else Ui.TEXT)
+                t2?.setTextColor(if (f) 0xFF3A3D4A.toInt() else Ui.TEXT_DIM)
+                track.background = Ui.rounded(if (on) (if (f) V092.ACCENT_ON_FOCUS else V092.ACCENT) else (if (f) 0x33000000 else 0x33FFFFFF), Ui.PILL)
+            }
+            tag = object : FocusAware { override fun onFocus(focused: Boolean) = paint(focused) }
+            paint(false)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 0, 0, dp(10)) }
         }
+        list.addView(row)
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {

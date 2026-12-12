@@ -1,5 +1,21 @@
 # OrangeZap · CHANGELOG
 
+## 0.9.2.1 (versionCode 48) — 12 dic 2026 · branch v092 (desde beb16c1) · SIN instalar
+versionName sigue «0.9.2.1»; versionCode 47 → 48. Cierra lo que la vc47 dejó abierto.
+- **Pausa (David 23:17):** Atrás = «Ir al directo» (cierra la barra y vuelve al punto en directo); OK = Reanudar; ▼ sigue como atajo. Pistas: «OK Reanudar · Atrás Ir al directo · ◀ ▶ −/+ 10 s».
+- **B42 revertido (David 23:18):** Atrás en el Inicio vuelve a salir como antes (doble Atrás → Orange TV), también con canal. Pista «Atrás Salir».
+- **A Inicio:** tarjetas 195×109 px (CardMetrics ya daba 195×109 a 1920 px; comprobado), número Bold 28 px blanco 80 %, borde 2 px blanco 20 %; insignia OTT Bold 16 px (antes 20 px) negro 60 % radio 8 abajo a la derecha (8/10 px); punto «en directo» naranja ≈ 10 px arriba a la derecha (4/10 px); el canal actual lleva siempre bajo la tarjeta el número en círculo blanco 15 % y el nombre Bold 26,88 px.
+- **D1 PiP cargando (M8):** una sola cabecera «canal · programa» negro 80 % (la barra blanca del programa ya no sale); velo #101218 con indicador de 40 px, «Cargando…» / «Sigue cargando…» Bold 28 y «Puede que este canal no pueda ir en el PiP con {canal principal} en grande.» Regular 24; pistas con teclas v092 (borde) «OK Intercambiar · Atrás largo Cerrar · OK largo Tamaño», barras negro 80 %.
+- **M9 anillo de pulsación larga:** 96 px, umbral único 400 ms (0 / 200 / 400 ms → acción + confirmación con destello), aparece a los 80 ms. En Atrás largo (cerrar PiP), OK largo (tamaño del PiP), OK largo (Opciones, antes 450 ms sin indicación) y OK largo del error VOD (detalles técnicos).
+- **Cola de avisos real (M10/M12):** un solo aviso visible, cola por prioridad (fijo > carga > info, luego el más antiguo); lo de menor prioridad espera y sale al irse el actual; dos informativos seguidos: el segundo espera ≥ 1,5 s; informativo 4,5 s ampliable a una pasada completa del ticker (1,2 s + desbordamiento a 48 px/s + 1,5 s, tope 12 s).
+- **12 s sin teclas cierra todo panel interactivo** (Guía, Opciones, lista PiP, inicio con canal detrás, avisos con acción…); no los errores (fijos hasta una acción) ni el inicio sin vídeo.
+- **B2 «Grabar requiere tu cuenta»:** ActionNotice del Figma (1100 px en x 350 / y 296, candado 36 px, título 40, texto del Figma, «Abrir Ajustes de cuenta» con foco y «Ahora no»); también para Pausa y PiP sin cuenta. D2 usa el mismo componente.
+- **Banner:** sin degradado propio (Figma 256-344 no tiene fondo detrás del banner, solo el vídeo).
+- **Crítica #12 (Ajustes):** interruptor visible a la derecha (pista naranja «Sí» / gris «No»), título corto y la explicación entre paréntesis como descripción gris, indicador de scroll.
+- **Crítica #14 (Series):** temporada activa con relleno 12 % + barra naranja.
+- **Escala de fila 1,02 (M4/M5):** Guía y Últimos 7 días ya en 1,02 (sin sombra ahora); Opciones 1,03 + rebote → 1,02 FOSI 160/120 ms; Ajustes 1,03 + sombra → 1,02 sin sombra.
+- **Ficha de la Guía:** Audio y Subtítulos muestran su insignia («ES»…) como texto del botón; holgura de 16/12 px alrededor de la fila de botones para la escala 1,06 sin recorte (el foco no lleva sombra, M5).
+
 ## 0.9.2.1 (versionCode 47) — 12 dic 2026 · branch v092 · COMPLETA (fidelidad Figma «Propuesta 0.9.2»), SIN instalar
 versionName se mantiene «0.9.2.1»; el versionCode sube de 46 a 47 (sustituye a la 0.9.2.1 parcial).
 Medidas: 1920×1080 px a densidad 320 (1 dp = 2 px). Zona segura 96/54 px. Componentes nuevos en `V092.kt`: tokens, KeyHint (PistaTecla), ChipV, ActionButton (Boton accion con chip «Requiere cuenta»), AvisoView (Cargando/Info/Fijo), ErrorPattern/ErrorPanel, PipNotice.

@@ -1,5 +1,6 @@
 package es.davidparamo.zaptv
 
+import android.widget.LinearLayout
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
@@ -77,7 +78,12 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
     private fun topRounded(color: Int) = GradientDrawable().apply {
         setColor(color); val r = tx(S.PANEL_R); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
     }
-    private val chTitle = Ui.text(c, title, S.TEXT_PX / density, Color.WHITE, true).apply {
+    /** D1: «…con {mainName} en grande» en el velo de espera larga. */
+    var mainName: String? = null
+    private val baseTitle = title
+    // 0.9.2.1 (M8, Figma D1 258-640): una sola cabecera «canal · programa» (negro 80 %, Bold 28 #F2F3F7); la barra blanca
+    // del programa ya no se muestra
+    private val chTitle = Ui.text(c, title, S.TEXT_PX / density, V092.TEXT, true).apply {
         setSingleLine(true); setPadding(padX, padY, padX, 0); background = topRounded(S.PANEL_DARK)
     }
     private val prog = Ui.text(c, "", S.TEXT_PX / density, Color.BLACK, true).apply {
@@ -92,8 +98,16 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
 
     // ── sombra, velo, marco, audio ──
     private val shadow = ShadowView(c)
-    private val veil = Ui.text(c, "Cargando…", S.VEIL_TEXT_PX / density, S.VEIL_TEXT_COLOR, true).apply {
-        gravity = Gravity.CENTER; background = Ui.rounded(S.VEIL_COLOR, fx(S.R_VIDEO)); setPadding(24, 0, 24, 0); setLineSpacing(0f, 1.1f)
+    // 0.9.2.1 (Figma D1 «velo de carga»): fondo #101218, columna centrada con hueco 14 px: indicador 40 px, «Cargando…» /
+    // «Sigue cargando…» Bold 28 #F2F3F7 y la explicación Regular 24 blanco 80 % (relleno lateral 40 px)
+    private val veilTitle = Ui.text(c, "Cargando…", S.VEIL_TEXT_PX / density, V092.TEXT, true).apply { gravity = Gravity.CENTER }
+    private val veilSub = Ui.text(c, "", 12f, V092.W80, false).apply { gravity = Gravity.CENTER; setSingleLine(false); maxLines = 3; visibility = GONE }
+    private val veil = LinearLayout(c).apply {
+        orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+        background = Ui.rounded(S.VEIL_COLOR, fx(S.R_VIDEO)); setPadding(V092.px(c, 40f), 0, V092.px(c, 40f), 0)
+        addView(V092.spinner(c, 40f), LinearLayout.LayoutParams(V092.px(c, 40f), V092.px(c, 40f)))
+        addView(veilTitle, LinearLayout.LayoutParams(-2, -2).apply { topMargin = V092.px(c, 14f) })
+        addView(veilSub, LinearLayout.LayoutParams(-1, -2).apply { topMargin = V092.px(c, 14f) })
     }
     private val frame = FrameView(c)
     private val audio = ImageView(c).apply {
@@ -138,6 +152,7 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
         val a = fi(S.AUDIO); val ai = fi(S.AUDIO_INSET)
         addView(audio, LayoutParams(a, a).apply { leftMargin = winLeft + winW - ai - a; topMargin = winTop + ai })
         hint.text = hintText()
+        prog.visibility = GONE // M8: sin la barra blanca del programa (parecía foco)
         focus = 1f
         stage(0, false)
     }
@@ -260,12 +275,18 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
     private fun scheduleFold() { removeCallbacks(toFolded); postDelayed(toFolded, S.ANIM_MS + S.T_HOLD) }
 
     /** 0.9.2 (#15/M7): la espera larga del PiP lo dice (antes «Cargando…» indefinido). */
-    private val slowVeil = Runnable { if (veil.visibility == VISIBLE) veil.text = "Sigue cargando…\nPuede que este canal no pueda ir en el PiP con el canal principal en grande." /* 0.9.2.1: copia Figma D1 */ }
+    private val slowVeil = Runnable {
+        if (veil.visibility == VISIBLE) {
+            veilTitle.text = "Sigue cargando…" // 0.9.2.1: copia Figma D1
+            veilSub.text = "Puede que este canal no pueda ir en el PiP con " + (mainName ?: "el canal principal") + " en grande."
+            veilSub.visibility = VISIBLE
+        }
+    }
 
     fun setLoading(on: Boolean) {
         veil.animate().cancel()
         removeCallbacks(slowVeil)
-        if (on) { veil.text = "Cargando…"; veil.visibility = VISIBLE; veil.alpha = 1f; postDelayed(slowVeil, 4000); return }
+        if (on) { veilTitle.text = "Cargando…"; veilSub.visibility = GONE; veil.visibility = VISIBLE; veil.alpha = 1f; postDelayed(slowVeil, 4000); return }
         // 6.1B → 6.2A: el velo (ausente en 6.2A) se funde mientras salen los paneles (lineal: alfa sin rebote)
         veil.animate().alpha(0f).setStartDelay(0).setDuration(S.ANIM_MS).setInterpolator(null)
             .withEndAction { veil.visibility = GONE }.start()
@@ -276,7 +297,11 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
     }
 
     fun setTitle(t: String) { chTitle.text = t }
-    fun setProgram(t: String) { if (prog.text.toString() != t) prog.text = t }
+    fun setProgram(t: String) {
+        if (prog.text.toString() != t) prog.text = t
+        val h = if (t.isBlank()) baseTitle else "$baseTitle · $t" // M8: cabecera única «canal · programa»
+        if (chTitle.text.toString() != h) chTitle.text = h
+    }
     fun setAudio(on: Boolean) { audio.visibility = if (on) VISIBLE else GONE }
 
     /** Posición de la vista para que la VENTANA quede como en 6.2A: 84 px al borde lateral, 80 px al inferior. */
@@ -344,9 +369,17 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
             sb.setSpan(android.text.style.AbsoluteSizeSpan(ti(if (b) S.KEY_PX else S.ACTION_PX), false), st, sb.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         // B15: solo Atrás largo cierra el PiP; B8: OK largo cambia la talla
+        // 0.9.2.1 (Figma D1 «Pistas reales»): v092/Pista tecla (tecla con borde + acción Regular 24 blanco 80 %), hueco 24 px
         val items = listOf("OK" to "Intercambiar", "Atrás largo" to "Cerrar", "OK largo" to "Tamaño")
-        items.forEachIndexed { i, (key, a) -> add((if (i > 0) "| " else "") + "$key: ", true); add("$a ", false) }
-        add("| ", true)
+        items.forEachIndexed { i, (key, a) ->
+            if (i > 0) { val s0 = sb.length; sb.append("  "); sb.setSpan(android.text.style.AbsoluteSizeSpan(V092.px(context, 24f), false), s0, sb.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+            val k0 = sb.length; sb.append(key); sb.setSpan(KeySpan(context, 24f), k0, sb.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            val a0 = sb.length; sb.append(" " + a)
+            sb.setSpan(android.text.style.TypefaceSpan(reg), a0, sb.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.setSpan(android.text.style.AbsoluteSizeSpan(V092.px(context, 24f), false), a0, sb.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.setSpan(android.text.style.ForegroundColorSpan(V092.W80), a0, sb.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        if (false) add("", bold != null)
         return sb
     }
 

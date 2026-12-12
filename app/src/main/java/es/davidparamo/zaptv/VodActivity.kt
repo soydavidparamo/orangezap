@@ -324,10 +324,11 @@ class VodActivity : Activity() {
                     val seasonPills = ArrayList<View>()
                     ss.forEachIndexed { i, (sid, name, num) ->
                         val p = Ui.Pill(c, name.ifBlank { "Temporada $num" }, 0, large = true)
-                        p.onPress { loadEpisodes(sid, eps, msg, d, item, seasonPills) }
+                        // crítica #14: temporada activa = relleno 12 % + barra naranja (como los chips seleccionados)
+                        p.onPress { seasonPills.forEach { (it as? Ui.Pill)?.selectedTab = it === p }; loadEpisodes(sid, eps, msg, d, item, seasonPills) }
                         seasonPills += p
                         seasons.addView(p, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = c.dp(6) })
-                        if (i == 0) { p.requestFocus(); loadEpisodes(sid, eps, msg, d, item, seasonPills) }
+                        if (i == 0) { p.selectedTab = true; p.requestFocus(); loadEpisodes(sid, eps, msg, d, item, seasonPills) }
                     }
                 }
             }

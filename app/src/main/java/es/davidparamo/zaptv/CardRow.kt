@@ -183,7 +183,11 @@ class CardRow(
         addUpdateListener { scroll.scrollTo(it.animatedValue as Int, 0) }
     }
     var liveId: String? = null
-        set(v) { field = v; cards.forEach { it.setLive(it.channel.id == v) } }
+        set(v) {
+            field = v; cards.forEach { it.setLive(it.channel.id == v) }
+            // 0.9.2.1 (Figma 257-521): el canal actual lleva siempre su número en círculo y su nombre bajo la tarjeta
+            cards.forEachIndexed { i, cd -> if (cd.channel.id == v) labels.getOrNull(i)?.visibility = VISIBLE else if (i != focusedIdx) hideLabel(i) }
+        }
     val inButtons get() = ficha.inButtons
 
     private val focusWatcher = ViewTreeObserver.OnGlobalFocusChangeListener { _, newFocus ->
@@ -256,13 +260,20 @@ class CardRow(
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; visibility = INVISIBLE
             // 0.8.9: sin el número en círculo junto al nombre (se cortaba); el número queda solo bajo el logo
             // 0.8.26 (B23): el nombre no ensancha la columna (elipsis o ticker dentro de m.w)
-            addView(Ui.text(c, ch.name, 13.5f, Color.WHITE, true).apply {
-                maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
-            }, LinearLayout.LayoutParams(-1, -2))
+            gravity = Gravity.CENTER
+            setPadding(0, V092.px(c, 8f), 0, 0)
+            // 0.9.2.1 (Figma 257-521 GuideItem «Nombre»): número en círculo blanco 15 % + nombre Bold 26,88 px, hueco 8 px
+            ch.lcn?.let { n ->
+                addView(V092.t(c, n.toString(), 24f, 0xCCFFFFFF.toInt(), true).apply {
+                    gravity = Gravity.CENTER; background = V092.pill(0x26FFFFFF)
+                    minWidth = V092.px(c, 36f); minHeight = V092.px(c, 36f); setPadding(V092.px(c, 6f), 0, V092.px(c, 6f), 0)
+                }, LinearLayout.LayoutParams(-2, V092.px(c, 36f)).apply { rightMargin = V092.px(c, 8f) })
+            }
+            addView(Ui.text(c, ch.name, 13.44f, Color.WHITE, true).apply { maxLines = 1 }, LinearLayout.LayoutParams(0, -2, 1f))
         }
     }
 
-    private fun hideLabel(i: Int) { labels.getOrNull(i)?.let { it.animate().cancel(); it.visibility = INVISIBLE } }
+    private fun hideLabel(i: Int) { if (cards.getOrNull(i)?.channel?.id == liveId) return; labels.getOrNull(i)?.let { it.animate().cancel(); it.visibility = INVISIBLE } }
 
     private fun focus(i: Int) {
         val t = android.os.SystemClock.uptimeMillis()

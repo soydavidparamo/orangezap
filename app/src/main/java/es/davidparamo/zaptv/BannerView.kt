@@ -53,10 +53,10 @@ object ActiveStates {
         val on = ch != null && act != null && act.pipActive(ch)
         pip.setIconRes(if (on) R.drawable.ic_pip_filled else R.drawable.ic_pip)
         val au = if (ch != null && act != null) act.audioBadge(ch) else null
-        audio.contentDescription = "Audio" + (au?.let { " · $it" } ?: "")
+        audio.contentDescription = "Audio" + (au?.let { " · $it" } ?: ""); audio.setLabel(au ?: "") // insignia «ES»…
         val su = if (ch != null && act != null) act.subsBadge(ch) else null
         subs.setIconRes(if (su != null) R.drawable.ic_subs_filled else R.drawable.ic_subs)
-        subs.contentDescription = "Subtítulos" + (su?.let { " · $it" } ?: "")
+        subs.contentDescription = "Subtítulos" + (su?.let { " · $it" } ?: ""); subs.setLabel(su ?: "")
     }
 }
 
@@ -189,7 +189,8 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
     }
 
     init {
-        background = DitherGradient(intArrayOf(Color.TRANSPARENT, 0xCC000000.toInt(), 0xF0000000.toInt()))
+        // 0.9.2.1: Figma 256-344 no tiene degradado propio detrás del banner (solo el vídeo): sin fondo
+        background = null
         setPadding(V092.px(a, 96f), a.dp(56), V092.px(a, 96f), V092.px(a, 1080f - 958f)) // 0.9.2.1: Figma, las pistas acaban en y=958
         clipChildren = false; clipToPadding = false
         // columna de canales
@@ -524,20 +525,37 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
  */
 class StatusPill(c: Context) : FrameLayout(c) {
     // 0.9.2.1: v092/Aviso del Figma (258-674): píldora 100 px, fondo aviso, icono 28 px (carga / info / error), Bold 24 px.
-    // Un solo aviso a la vez (cola de prioridad: fijo > carga > info), arriba a la derecha dentro de la zona segura 96/54.
+    // M10 + crítica M12: UN solo sistema de avisos con cola de prioridad (fijo > carga > info), uno visible a la vez y en el
+    // mismo sitio (arriba a la derecha dentro de la zona segura 96/54). Lo de menor prioridad espera en la cola y sale
+    // cuando se va el actual. Informativo: 4,5 s, ampliable hasta una pasada completa del ticker (tope 12 s).
+    private class N(val msg: String, val prio: Int, val autoMs: Long)
     private val ui = Handler(Looper.getMainLooper())
     private val av = AvisoView(c)
     private var sticky = false
     private var isLoading = false
     private var current = ""
-    private val clear = Runnable { fadeOut() }
+    private var curPrio = 0
+    private var shownAt = 0L
+    private val queue = ArrayList<N>()
+    private val clear = Runnable { next() }
     /** 0.9.2 (M7): la espera larga cambia el texto y dice cómo salir. */
     private val slow = Runnable { if (isLoading && visibility == VISIBLE) show("Sigue cargando… · Atrás para cancelar", autoClearMs = 14_000, loading = true) }
     private var pendingShow: Runnable? = null
 
     init {
+        av.text.maxWidth = V092.px(c, 1000f)
         addView(av, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         visibility = GONE
+    }
+
+    private fun prio(sticky: Boolean, loading: Boolean) = if (sticky) 3 else if (loading) 2 else 1
+
+    /** M10/M2: 4,5 s o una pasada del ticker (1,2 s + desbordamiento a 48 px/s + 1,5 s), con tope de 12 s. */
+    private fun infoMs(msg: String): Long {
+        val over = av.text.paint.measureText(msg) - V092.px(context, 1000f)
+        if (over <= 0f) return 4500L
+        val pass = 1200L + (over / V092.pxf(context, 48f) * 1000f).toLong() + 1500L
+        return pass.coerceIn(4500L, 12_000L)
     }
 
     private fun apply(msg: String) {
@@ -546,15 +564,40 @@ class StatusPill(c: Context) : FrameLayout(c) {
     }
 
     fun show(msg: String?, sticky: Boolean = false, autoClearMs: Long = 0, loading: Boolean = false) {
+        if (msg == null) {
+            ui.removeCallbacks(clear); ui.removeCallbacks(slow)
+            pendingShow?.let { ui.removeCallbacks(it) }; pendingShow = null
+            queue.clear(); this.sticky = false; isLoading = false; curPrio = 0; current = ""; fadeOut(); return
+        }
+        val p = prio(sticky, loading)
+        val showing = visibility == VISIBLE || pendingShow != null
+        if (showing && msg == current) { // mismo aviso: solo renueva el tiempo
+            ui.removeCallbacks(clear); schedule(p, msg, autoClearMs); return
+        }
+        if (showing && curPrio > 0 && p < curPrio) {
+            // menor prioridad: a la cola (un «Cargando…» bajo un aviso fijo no tiene sentido: se descarta)
+            if (p == 2 && curPrio == 3) return
+            queue.removeAll { it.msg == msg }; queue += N(msg, p, autoClearMs)
+            while (queue.size > 4) queue.removeAt(0)
+            return
+        }
+        if (showing && p == 1 && curPrio == 1 && android.os.SystemClock.uptimeMillis() - shownAt < 1500) {
+            // dos informativos seguidos: el nuevo espera a que el actual se haya leído (≥ 1,5 s)
+            queue.removeAll { it.msg == msg }; queue += N(msg, p, autoClearMs); return
+        }
+        display(msg, p, autoClearMs)
+    }
+
+    private fun display(msg: String, p: Int, autoClearMs: Long) {
         ui.removeCallbacks(clear)
         pendingShow?.let { ui.removeCallbacks(it) }; pendingShow = null
-        if (msg == null) { ui.removeCallbacks(slow); this.sticky = false; isLoading = false; fadeOut(); return }
-        if (this.sticky && !sticky && loading) return // un aviso fijo no lo tapa un "Cargando…"
-        this.sticky = sticky
-        isLoading = loading
+        sticky = p == 3; isLoading = p == 2; curPrio = p
+        val loading = isLoading
         val r = Runnable {
             pendingShow = null
+            shownAt = android.os.SystemClock.uptimeMillis()
             if (visibility == VISIBLE && alpha >= 1f && current != msg) {
+                current = msg
                 animate().cancel()
                 animate().alpha(0f).setStartDelay(0).setDuration(V092.FOCUS_OUT_MS).withEndAction { apply(msg); animate().alpha(1f).setDuration(V092.FOCUS_IN_MS).setInterpolator(Ui.FOSI).start() }.start()
                 return@Runnable
@@ -565,19 +608,34 @@ class StatusPill(c: Context) : FrameLayout(c) {
                 animate().alpha(1f).translationY(0f).setDuration(V092.FOCUS_IN_MS).setInterpolator(Ui.FOSI).start()
             }
         }
+        current = msg
         if (loading && visibility != VISIBLE) { pendingShow = r; ui.postDelayed(r, 600) } else r.run()
         ui.removeCallbacks(slow)
         if (loading && msg.startsWith("Cargando")) ui.postDelayed(slow, 4600) // Figma M10: «Sigue cargando…» a los 8 s
-        // Figma M10: informativo 4,5 s; carga hasta 20 s; error fijo hasta acción
-        val auto = when { sticky -> 0L; autoClearMs > 0 -> autoClearMs; loading -> 20_000L; else -> 4500L }
+        schedule(p, msg, autoClearMs)
+    }
+
+    private fun schedule(p: Int, msg: String, autoClearMs: Long) {
+        // Figma M10: informativo 4,5 s (hasta una pasada del ticker, tope 12 s); carga hasta 20 s; error fijo hasta acción
+        val auto = when { p == 3 -> 0L; autoClearMs > 0 -> autoClearMs; p == 2 -> 20_000L; else -> infoMs(msg) }
         if (auto > 0) ui.postDelayed(clear, auto)
+    }
+
+    /** Se va el aviso actual: sale el siguiente de la cola (mayor prioridad primero, luego el más antiguo). */
+    private fun next() {
+        ui.removeCallbacks(slow)
+        val n = queue.maxByOrNull { it.prio * 1000 - queue.indexOf(it) }
+        if (n != null) { queue.remove(n); display(n.msg, n.prio, n.autoMs); return }
+        sticky = false; isLoading = false; curPrio = 0; current = ""
+        fadeOut()
     }
 
     /** Hay imagen: fuera el "Cargando…" (no los avisos fijos ni los mensajes con su propio tiempo). */
     fun videoReady() {
-        pendingShow?.let { ui.removeCallbacks(it) }; pendingShow = null
+        pendingShow?.let { if (isLoading) { ui.removeCallbacks(it); pendingShow = null } }
         ui.removeCallbacks(slow)
-        if (isLoading && !sticky) { isLoading = false; ui.removeCallbacks(clear); fadeOut() }
+        queue.removeAll { it.prio == 2 }
+        if (isLoading && !sticky) { isLoading = false; ui.removeCallbacks(clear); next() }
     }
 
     private fun fadeOut() {

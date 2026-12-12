@@ -35,7 +35,8 @@ class LiveShiftView(c: Context, private val vod: Boolean = false) : FrameLayout(
     private val end = V092.t(c, "", 28f, V092.DIM, true, 1.2f)
     val goLive = ActionButton(c, "Ir al directo", R.drawable.ic_live)
     val fromStart = ActionButton(c, "Desde el principio", R.drawable.ic_restart)
-    private val hints = KeyHint.row(c, 36f, "OK" to "Reanudar", "◀ ▶" to "−/+ 10 s")
+    // 0.9.2.1 (David 23:17): Atrás = Ir al directo; OK = Reanudar; ▼ sigue como atajo secundario
+    private val hints = KeyHint.row(c, 36f, "OK" to "Reanudar", "Atrás" to "Ir al directo", "◀ ▶" to "−/+ 10 s")
     private val col = LinearLayout(c)
     private var posFrac = 0f; private var liveFrac = 1f
 

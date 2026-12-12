@@ -59,8 +59,9 @@ class OptionsView(private val a: Activity, title: String = "Opciones") : FrameLa
             // 0.8.8: el foco inicial llega durante la entrada escalonada; antes se cancelaba esa animación y la primera
             // fila se quedaba con alfa ~0 (invisible: por eso no se veía La 1 en la lista del PiP ni la primera opción)
             v.animate().cancel()
-            v.animate().scaleX(if (f) 1.03f else 1f).scaleY(if (f) 1.03f else 1f).alpha(1f).translationX(0f).translationY(0f).setStartDelay(0).setDuration(if (f) 160 else 110)
-                .setInterpolator(if (f) Ui.BOUNCE else Ui.FOSI).start()
+            // 0.9.2.1 (M4, Figma 259-652): fila = 1,02, 160 ms FOSI de entrada y 120 ms de salida, sin rebote
+            v.animate().scaleX(if (f) V092.SCALE_ROW else 1f).scaleY(if (f) V092.SCALE_ROW else 1f).alpha(1f).translationX(0f).translationY(0f).setStartDelay(0).setDuration(if (f) V092.FOCUS_IN_MS else V092.FOCUS_OUT_MS)
+                .setInterpolator(Ui.FOSI).start()
             if (f) scroller.post {
                 val y = (v.top - (scroller.height - v.height) / 2).coerceIn(0, (list.height - scroller.height).coerceAtLeast(0))
                 if (y != scroller.scrollY) scroller.smoothScrollTo(0, y)

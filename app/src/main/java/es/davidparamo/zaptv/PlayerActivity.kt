@@ -820,12 +820,14 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     private fun accountNotice(title: String, detail: String) {
         if (isFinishing) return
         banner.setInteractive(false)
-        val v = ConfirmView(this, title, detail, "Abrir Ajustes de cuenta", R.drawable.ic_settings,
-            onYes = { closePanel(); startActivity(Intent(this, SettingsActivity::class.java)) },
-            onNo = { closePanel() },
-            no = "Ahora no", noIcon = R.drawable.ic_close, focusYes = true, titleIcon = R.drawable.ic_lock)
+        // 0.9.2.1 (Figma B2 256-387 «Aviso con acción»): panel de 1100 px en x = 350, y = 296; candado 36 px, título 40,
+        // texto 24, «Abrir Ajustes de cuenta» (foco) y «Ahora no»; relleno 40/32, hueco 16
+        val v = ActionNotice(this, R.drawable.ic_lock, 36f, title, detail, 1100f, 40f, 32f, 16f, onBack = { closePanel() }) { lp ->
+            lp.gravity = Gravity.TOP or Gravity.START; lp.leftMargin = V092.px(this, 350f); lp.topMargin = V092.px(this, 296f)
+        }
+        v.action("Abrir Ajustes de cuenta", R.drawable.ic_settings) { closePanel(); startActivity(Intent(this, SettingsActivity::class.java)) }
+        v.action("Ahora no", R.drawable.ic_close) { closePanel() }
         addPanel(v, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        v.enter()
     }
 
     private fun zapTo(i: Int) {
@@ -851,6 +853,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         val k = event.keyCode
         val down = event.action == KeyEvent.ACTION_DOWN
         if (down) clock.poke()
+        if (panel != null) pokePanelIdle()
         if (down && event.repeatCount == 0 && k !in KNOWN)
             Log.i(KEY, "tecla desconocida keyCode=$k (${KeyEvent.keyCodeToString(k)}) scan=${event.scanCode} disp=${event.device?.name}")
         if (!ready) {
@@ -890,12 +893,13 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             val longOk = event.eventTime - event.downTime >= 400 || event.isLongPress
             if (p != null) {
                 if (down) {
-                    if (event.repeatCount == 0) okLongFired = false
+                    if (event.repeatCount == 0) { okLongFired = false; ringArm(p) }
                     else if (!okLongFired && longOk) {
-                        okLongFired = true; swallowOk = true; pipOkLong = true
+                        okLongFired = true; swallowOk = true; pipOkLong = true; ring.done()
                         togglePipSize(); setPipControl(true)
                     }
                 } else {
+                    if (!okLongFired) ring.cancel()
                     if (!okLongFired && longOk) {
                         okLongFired = true; pipOkLong = true
                         togglePipSize(); setPipControl(true)
@@ -906,12 +910,13 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
                 }
                 return true
             }
+            // M9: umbral único 400 ms con anillo (antes 450 ms sin indicación)
             if (down) {
-                if (event.repeatCount == 0) okLongFired = false
-                else if (!okLongFired && event.eventTime - event.downTime >= 450) { okLongFired = true; swallowOk = true; openOptions() }
+                if (event.repeatCount == 0) { okLongFired = false; ringArm(null) }
+                else if (!okLongFired && event.eventTime - event.downTime >= V092.LONG_PRESS_MS) { okLongFired = true; swallowOk = true; ring.done(); openOptions() }
             } else if (!okLongFired) {
                 // 0.8.9b: en Últimos 7 días, OK enseña la barra del boceto (antes abría la miniguía del directo)
-                if (event.eventTime - event.downTime >= 450) openOptions() else if (u7d != null) showCatchupBar("OK") else openMenu()
+                if (event.eventTime - event.downTime >= V092.LONG_PRESS_MS) { ring.done(); openOptions() } else { ring.cancel(); if (u7d != null) showCatchupBar("OK") else openMenu() }
             }
             return true
         }
@@ -943,6 +948,8 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     private fun backLive() {
         when {
             u7d != null -> exitCatchup() // en Últimos 7 días, Atrás vuelve al directo (aunque se vea el banner o el aviso)
+            // 0.9.2.1 (David, 12/12 23:17): en pausa/diferido, Atrás = «Ir al directo» (cierra la barra y vuelve al punto en directo)
+            shiftProg != null && (paused || liveShiftView.showing) -> { Log.i(KEY, "Atrás en pausa: ir al directo"); goLive() }
             seekOsd.showing && !paused -> seekOsd.out()
             banner.visibility == View.VISIBLE -> banner.hideSoft()
             // 0.8.18: Atrás sin capas abre la pantalla de inicio (5-122); repetir Atrás siempre acaba ahí
@@ -1357,9 +1364,20 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     }
 
     // ---------- paneles ----------
+    /** M10 (Figma 259-652): todo panel interactivo se cierra tras 12 s sin teclas. No los errores (fijos hasta una acción)
+     *  ni el inicio sin vídeo (no hay nada detrás). */
+    private val panelIdle = Runnable {
+        val p = panel ?: return@Runnable
+        if (p is ErrorPanel || (p === homeBar && !(videoOk || ottMode))) return@Runnable
+        Log.i(KEY, "panel ${p.javaClass.simpleName}: 12 s sin teclas, se cierra")
+        closePanel()
+    }
+    private fun pokePanelIdle() { ui.removeCallbacks(panelIdle); if (panel != null) ui.postDelayed(panelIdle, V092.PANEL_IDLE_MS) }
+
     private fun addPanel(v: View, lp: FrameLayout.LayoutParams) {
         closePanel(animated = false)
         panel = v
+        pokePanelIdle()
         (v.parent as? ViewGroup)?.removeView(v)
         root.addView(v, lp)
         banner.hideNow()
@@ -1422,9 +1440,8 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             actions = bannerActions,
             onFavoritesChanged = { onFavChanged() },
             onVod = { openVod(it) },
-            // B42 (0.9.2.1, Figma 1.1 «Atrás Cerrar»): con un canal en pantalla, Atrás cierra el inicio y vuelve al directo;
-            // solo sin vídeo (inicio sin canal) sigue el doble Atrás para salir a Orange TV
-            onBack = { if (videoOk || ottMode) { Log.i(KEY, "Atrás en inicio: cierro y vuelvo al directo"); closePanel() } else homeBack() },
+            // B42 (David, 12/12 23:18): Atrás en el inicio sale como antes (doble Atrás → Orange TV), también con un canal
+            onBack = { homeBack() },
         ).also { homeBar = it; homeSig = it.signature() }
         val n = b.signature(); if (n != homeSig) { homeSig = n; b.rebuild() }
         b.liveId = channels.getOrNull(idx)?.id
@@ -1857,7 +1874,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
 
     private fun confirmRecording(ch: Channel, p: Program) {
         // 0.9.1.2 (B35): nPVR exige la cuenta ZapTV (Ajustes); en KAON la sesión del deco NO basta (r908: «Please login»)
-        if (!OrangeAccount.configured(this)) { Log.i(KEY, "Grabar sin cuenta ZapTV: aviso con acción"); accountNotice("Grabar requiere tu cuenta de Orange TV", "Para grabar «${p.title}» en tu nube, inicia sesión con tu cuenta de Orange TV en Ajustes de ZapTV."); return } // 0.9.2 (M14)
+        if (!OrangeAccount.configured(this)) { Log.i(KEY, "Grabar sin cuenta ZapTV: aviso con acción"); accountNotice("Grabar requiere tu cuenta de Orange TV", "La sesión del decodificador sirve para ver, pausar y el PiP, pero no para grabar. Inicia sesión una vez en Ajustes de cuenta y podrás grabar desde el banner."); return } // 0.9.2 (M14)
         banner.setInteractive(false)
         val v = ConfirmView(this, "¿Grabar «${p.title}»?",
             (ch.lcn?.let { "$it · " } ?: "") + ch.name + "  ·  ${Ui.hm(p.startMs)} – ${Ui.hm(p.endMs)}",
@@ -1924,7 +1941,8 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             else android.view.SurfaceView(this).apply { setSecure(!capture); setZOrderMediaOverlay(true) }
         Log.i(PIP_TAG, "salida del PiP: ${if (texture) "TextureView (GPU)" else "SurfaceView (ventana de vídeo)"}")
         val small = Prefs.pipSmall(this)
-        val w = PipWindow(this, sv, ch.name, small) // 0.8.23: Figma 54:1033 muestra solo el nombre («Antena 3 HD»)
+        val w = PipWindow(this, sv, ch.name, small)
+        w.mainName = channels.getOrNull(idx)?.name // D1: «…con Antena 3 en grande» // 0.8.23: Figma 54:1033 muestra solo el nombre («Antena 3 HD»)
         root.addView(w, root.indexOfChild(curtain), FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START))
         pip = w; pipChannel = ch; pipReady = false; audioOnPip = false
         w.place(Prefs.pipCorner(this), animate = false)
@@ -2010,7 +2028,12 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         val text = "No hay un segundo decodificador libre con " + (mainName ?: "este canal") + " en grande. Prueba otro canal en el PiP o vuelve a intentarlo cuando cambies de canal."
         if (panel != null || isFinishing) { hint.show(text, 5000); return }
         Log.i(PIP_TAG, "aviso PiP no disponible (D2)")
-        val v = PipNotice(this, "PiP no disponible con este canal", text, onOk = { closePanel() }, onOther = { closePanel(); openPipPicker("aviso") })
+        // Figma D2 258-653: 760 px abajo a la derecha (zona segura), icono PiP 32, relleno 36/28, hueco 14
+        val v = ActionNotice(this, R.drawable.ic_pip, 32f, "PiP no disponible con este canal", text, 760f, 36f, 28f, 14f, onBack = { closePanel() }) { lp ->
+            lp.gravity = Gravity.BOTTOM or Gravity.END; lp.rightMargin = V092.px(this, V092.SAFE_X); lp.bottomMargin = V092.px(this, V092.SAFE_Y)
+        }
+        v.action("Entendido", R.drawable.ic_check) { closePanel() }
+        v.action("Elegir otro canal", R.drawable.ic_pip) { closePanel(); openPipPicker("aviso") }
         addPanel(v, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
     }
 
@@ -2069,12 +2092,22 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
      * Atrás corto: si está el modo control, sale de él; si no, no toca el PiP (el resto de capas sigue en [backLive]).
      * @return true si el evento queda consumido (no hay que seguir con banner/inicio).
      */
+    /** M9: anillo de pulsación larga, centrado en [anchor] (o en pantalla). */
+    private val ring by lazy { LongPressRing(this).also { root.addView(it, FrameLayout.LayoutParams(V092.px(this, 96f), V092.px(this, 96f))) } }
+    private fun ringArm(anchor: View?) {
+        val r = ring; r.bringToFront()
+        if (anchor != null && anchor.isShown) {
+            val a = IntArray(2); val b = IntArray(2); anchor.getLocationInWindow(a); root.getLocationInWindow(b)
+            r.arm(a[0] - b[0] + anchor.width / 2f, a[1] - b[1] + anchor.height / 2f)
+        } else r.arm(root.width / 2f, root.height / 2f)
+    }
+
     private fun pipBackKey(event: KeyEvent): Boolean {
         val down = event.action == KeyEvent.ACTION_DOWN
         if (down) {
-            if (event.repeatCount == 0) pipBackLong = false
+            if (event.repeatCount == 0) { pipBackLong = false; if (pip != null) ringArm(pip) }
             else if (!pipBackLong && (event.isLongPress || event.eventTime - event.downTime >= 400)) {
-                pipBackLong = true
+                pipBackLong = true; ring.done()
                 android.util.Log.i(PIP_TAG, "Atrás largo: cerrar PiP")
                 if (pip != null) stopPip(animated = true)
             }
@@ -2082,6 +2115,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         }
         // soltar: si fue largo, se consume (el PiP ya se cerró; no abrir inicio)
         if (pipBackLong) { pipBackLong = false; return true }
+        ring.cancel()
         if (pip?.controlling == true) {
             setPipControl(false)
             android.util.Log.i(PIP_TAG, "Atrás corto: sale del modo control, PiP sigue")

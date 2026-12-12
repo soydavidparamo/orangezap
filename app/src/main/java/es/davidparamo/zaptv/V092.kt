@@ -39,6 +39,8 @@ object V092 {
     const val SCALE_BUTTON = 1.06f
     const val SCALE_CARD = 1.12f
     const val SCALE_ROW = 1.02f
+    /** M10: paneles interactivos se cierran tras 12 s sin teclas. */
+    const val PANEL_IDLE_MS = 12_000L
     const val LONG_PRESS_MS = 400L // M9: umbral único de pulsación larga
     // zona segura (96/54 px)
     const val SAFE_X = 96f
@@ -249,12 +251,15 @@ class ErrorPattern(c: Context, title: String, detail: String, footnote: String?)
  */
 class ErrorPanel(c: Context, title: String, detail: String, footnote: String?, private val onBack: () -> Unit, solidBlack: Boolean = false) : android.widget.FrameLayout(c) {
     val pattern = ErrorPattern(c, title, detail, footnote)
+    /** M9: anillo del OK largo (detalles técnicos). */
+    val ring = LongPressRing(c)
     private var firstAction: ActionButton? = null
     init {
         background = if (solidBlack) android.graphics.drawable.ColorDrawable(Color.BLACK)
             else android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFF0E1016.toInt(), 0xFF07080C.toInt(), Color.BLACK))
         isClickable = true; clipChildren = false
         addView(pattern, LayoutParams(V092.px(c, 1100f), LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        addView(ring, LayoutParams(V092.px(c, 96f), V092.px(c, 96f)))
         alpha = 0f; animate().alpha(1f).setDuration(V092.FOCUS_IN_MS).setInterpolator(Ui.FOSI).start()
     }
     fun action(label: String, icon: Int, f: () -> Unit): ActionButton {
@@ -270,40 +275,87 @@ class ErrorPanel(c: Context, title: String, detail: String, footnote: String?, p
 
 
 /**
- * 0.9.2.1 (Figma D2 258-653, B34): aviso «PiP no disponible con este canal». Panel de 760 px abajo a la derecha dentro de
- * la zona segura (fondo aviso 90 %, borde 2 px blanco 20 %, radio 24, 36/28 px, hueco 14): icono PiP 32 + título Bold 40,
- * texto Regular 24 blanco 80 % y botones «Entendido» (foco) y «Elegir otro canal». Atrás = Entendido; se cierra solo a los
- * 12 s sin teclas (M10, paneles interactivos).
+ * 0.9.2.1 (Figma D2 258-653 «PiP no disponible» y B2 256-387 «Aviso con acción (ActionNotice)»): panel de aviso con
+ * acciones. Fondo aviso 90 %, borde 2 px blanco 20 %, radio 24; icono + título Bold 40 (hueco 14–16), texto Regular 24
+ * blanco 80 %, fila de ActionButton (hueco 20). El primero recibe el foco. Atrás = [onBack]. Panel interactivo: se cierra
+ * solo tras 12 s sin teclas (M10).
  */
-class PipNotice(c: Context, title: String, text: String, private val onOk: () -> Unit, onOther: (() -> Unit)?) : android.widget.FrameLayout(c) {
-    private val idle = Runnable { onOk() }
+class ActionNotice(c: Context, iconRes: Int, iconPx: Float, title: String, text: String, widthPx: Float, padX: Float, padY: Float,
+                   gapPx: Float, private val onBack: () -> Unit, place: (android.widget.FrameLayout.LayoutParams) -> Unit) : android.widget.FrameLayout(c) {
+    private val idle = Runnable { onBack() }
+    private val row = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false; clipToPadding = false }
+    private var first: ActionButton? = null
     init {
         clipChildren = false
         val box = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false
             background = Ui.rounded(0xE6101218.toInt(), V092.pxf(c, 24f), 0x33FFFFFF, V092.px(c, 2f))
-            setPadding(V092.px(c, 36f), V092.px(c, 28f), V092.px(c, 36f), V092.px(c, 28f))
+            setPadding(V092.px(c, padX), V092.px(c, padY), V092.px(c, padX), V092.px(c, padY))
         }
         box.addView(LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            addView(V092.iconView(c, R.drawable.ic_pip, 32f, V092.TEXT))
-            addView(V092.t(c, title, 40f, V092.TEXT, true), LinearLayout.LayoutParams(-2, -2).apply { leftMargin = V092.px(c, 14f) })
+            addView(V092.iconView(c, iconRes, iconPx, V092.TEXT))
+            addView(V092.t(c, title, 40f, V092.TEXT, true), LinearLayout.LayoutParams(-2, -2).apply { leftMargin = V092.px(c, gapPx) })
         })
-        box.addView(V092.t(c, text, 24f, V092.W80).apply { maxLines = 4; setSingleLine(false) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = V092.px(c, 14f) })
-        val row = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false }
-        val ok = ActionButton(c, "Entendido", R.drawable.ic_check).apply { onPress { onOk() } }
-        row.addView(ok, LinearLayout.LayoutParams(-2, V092.px(c, 64f)))
-        if (onOther != null) row.addView(ActionButton(c, "Elegir otro canal", R.drawable.ic_pip).apply { onPress { onOther() } }, LinearLayout.LayoutParams(-2, V092.px(c, 64f)).apply { leftMargin = V092.px(c, 20f) })
-        box.addView(row, LinearLayout.LayoutParams(-2, -2).apply { topMargin = V092.px(c, 14f) })
-        addView(box, LayoutParams(V092.px(c, 760f), -2, Gravity.BOTTOM or Gravity.END).apply { rightMargin = V092.px(c, V092.SAFE_X); bottomMargin = V092.px(c, V092.SAFE_Y) })
+        box.addView(V092.t(c, text, 24f, V092.W80, false, 1.2f).apply { maxLines = 4; setSingleLine(false) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = V092.px(c, gapPx) })
+        box.addView(row, LinearLayout.LayoutParams(-2, -2).apply { topMargin = V092.px(c, gapPx) })
+        val lp = LayoutParams(V092.px(c, widthPx), -2); place(lp)
+        addView(box, lp)
         alpha = 0f; animate().alpha(1f).setDuration(V092.FOCUS_IN_MS).setInterpolator(Ui.FOSI).start()
-        post { ok.requestFocus() }
-        postDelayed(idle, 12_000)
+        postDelayed(idle, V092.PANEL_IDLE_MS)
+    }
+    fun action(label: String, icon: Int, f: () -> Unit): ActionButton {
+        val b = ActionButton(context, label, icon).apply { onPress(f) }
+        row.addView(b, LinearLayout.LayoutParams(-2, V092.px(context, 64f)).apply { if (row.childCount > 0) leftMargin = V092.px(context, 20f) })
+        if (first == null) { first = b; post { b.requestFocus() } }
+        return b
     }
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        removeCallbacks(idle); postDelayed(idle, 12_000)
-        if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE) { if (event.action == KeyEvent.ACTION_UP) onOk(); return true }
+        removeCallbacks(idle); postDelayed(idle, V092.PANEL_IDLE_MS)
+        if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE) { if (event.action == KeyEvent.ACTION_UP) onBack(); return true }
         return super.dispatchKeyEvent(event)
     }
     override fun onDetachedFromWindow() { removeCallbacks(idle); super.onDetachedFromWindow() }
+}
+
+/**
+ * 0.9.2.1 (Figma 259-652, M9): anillo de pulsación larga, 96 px. Umbral único de 400 ms: 0 ms vacío, 200 ms a la mitad,
+ * 400 ms lleno → acción + confirmación (destello y fundido). Aparece a los 80 ms para no parpadear en las pulsaciones cortas.
+ */
+class LongPressRing(c: Context) : View(c) {
+    private val track = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { style = android.graphics.Paint.Style.STROKE; strokeWidth = V092.pxf(c, 8f); color = 0x33FFFFFF }
+    private val arc = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { style = android.graphics.Paint.Style.STROKE; strokeWidth = V092.pxf(c, 8f); color = V092.ACCENT; strokeCap = android.graphics.Paint.Cap.ROUND }
+    private val disc = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0x99000000.toInt() }
+    private val oval = android.graphics.RectF()
+    private var p = 0f
+    private var anim: android.animation.ValueAnimator? = null
+    private var startAt = 0L
+    init { visibility = GONE }
+    override fun onDraw(cv: android.graphics.Canvas) {
+        val w = width.toFloat(); val h = height.toFloat(); val sw = arc.strokeWidth
+        cv.drawCircle(w / 2, h / 2, w / 2, disc)
+        oval.set(sw, sw, w - sw, h - sw)
+        cv.drawArc(oval, 0f, 360f, false, track)
+        if (p > 0f) cv.drawArc(oval, -90f, 360f * p, false, arc)
+    }
+    /** Empieza a contar (DOWN sin repetición). [cx]/[cy]: centro en coordenadas del padre. */
+    fun arm(cx: Float, cy: Float) {
+        anim?.cancel(); animate().cancel()
+        val s = V092.px(context, 96f)
+        translationX = cx - s / 2f - left; translationY = cy - s / 2f - top
+        p = 0f; alpha = 1f; scaleX = 1f; scaleY = 1f; visibility = INVISIBLE
+        startAt = android.os.SystemClock.uptimeMillis()
+        anim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = V092.LONG_PRESS_MS; interpolator = android.view.animation.LinearInterpolator()
+            addUpdateListener { p = it.animatedValue as Float; if (android.os.SystemClock.uptimeMillis() - startAt >= 80) visibility = VISIBLE; invalidate() }
+            start()
+        }
+    }
+    /** Pulsación corta: fuera sin acción. */
+    fun cancel() { anim?.cancel(); anim = null; if (visibility == VISIBLE) animate().alpha(0f).setDuration(V092.FOCUS_OUT_MS).withEndAction { visibility = GONE }.start() else visibility = GONE }
+    /** 400 ms: acción hecha → confirmación (lleno, destello 1,15 y fundido). */
+    fun done() {
+        anim?.cancel(); anim = null; p = 1f; visibility = VISIBLE; invalidate()
+        animate().scaleX(1.15f).scaleY(1.15f).alpha(0f).setStartDelay(60).setDuration(220).setInterpolator(Ui.FOSI).withEndAction { visibility = GONE; scaleX = 1f; scaleY = 1f }.start()
+    }
 }

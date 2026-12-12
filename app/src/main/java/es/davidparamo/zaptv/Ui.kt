@@ -87,7 +87,7 @@ object Ui {
     }
 
     /** Marca de canal OTT (Figma: Inter Bold 16 px, negro 60 %, radio 8, relleno 8×2). */
-    fun ottBadge(c: Context): View = text(c, "OTT", 10f, Color.WHITE, true).apply {
+    fun ottBadge(c: Context): View = text(c, "OTT", 8f, Color.WHITE, true).apply { // 0.9.2.1: Figma 257-521 Bold 16 px (= 8 sp)
         setPadding(c.dp(4), c.dp(1), c.dp(4), c.dp(1)); background = rounded(0x99000000.toInt(), c.dpf(4f))
     }
 
@@ -430,11 +430,12 @@ class ChannelCard(c: Context, val channel: Channel, private val showNumber: Bool
         addView(logoView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply { setMargins(c.dp(16), c.dp(8), c.dp(16), c.dp(bottomPad)) })
         addView(nameView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply { setMargins(c.dp(6), 0, c.dp(6), c.dp(if (showNumber) 6 else 0)) })
         if (showNumber) channel.lcn?.let {
-            addView(Ui.text(c, it.toString(), 14f, 0xE6FFFFFF.toInt(), true), LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = c.dp(2) }) // 0.9.2 (#4): 10 → 14 sp
+            addView(Ui.text(c, it.toString(), 14f, 0xCCFFFFFF.toInt(), true), LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = c.dp(2) }) // 0.9.2 (#4): 10 → 14 sp
         }
         if (channel.ott) addView(Ui.ottBadge(c), LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, c.dp(5), c.dp(4)) })
         if (!channel.usable) addView(Ui.text(c, "sin id", 9f, Ui.TEXT_DIM), LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = c.dp(3) })
-        addView(liveDot, LayoutParams(c.dp(6), c.dp(6), Gravity.TOP or Gravity.END).apply { setMargins(0, c.dp(6), c.dp(6), 0) })
+        // 0.9.2.1 (Figma 257-521 «Esquina en directo»): «●» naranja 18 px con 10 px a la derecha y 4 px arriba (punto ≈ 10 px)
+        addView(liveDot, LayoutParams(V092.px(c, 10f), V092.px(c, 10f), Gravity.TOP or Gravity.END).apply { setMargins(0, V092.px(c, 10f), V092.px(c, 12f), 0) })
         tag = this
         Ui.applyFocusAnim(this)
     }
@@ -499,5 +500,19 @@ class AccountChipSpan(private val c: Context) : android.text.style.ReplacementSp
         val ls = V092.px(c, 20f); val lx = (x + V092.pxf(c, 10f)).toInt()
         lock?.setBounds(lx, (cy - ls / 2).toInt(), lx + ls, (cy + ls / 2).toInt()); lock?.draw(canvas)
         canvas.drawText(text, start, end, lx + ls + V092.pxf(c, 6f), cy - (p.ascent() + p.descent()) / 2, p)
+    }
+}
+
+
+/** 0.9.2.1 (v092/Pista tecla dentro de un texto): tecla con borde 2 px #66FFFFFF, radio 8, relleno 10/2 px, Bold [figPx]. */
+class KeySpan(private val c: Context, figPx: Float) : android.text.style.ReplacementSpan() {
+    private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { typeface = Ui.font(c, true); textSize = V092.pxf(c, figPx); color = V092.TEXT }
+    private val st = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { style = android.graphics.Paint.Style.STROKE; strokeWidth = V092.pxf(c, 2f); color = 0x66FFFFFF }
+    private fun w(t: CharSequence, s: Int, e: Int) = V092.pxf(c, 20f) + p.measureText(t, s, e)
+    override fun getSize(paint: android.graphics.Paint, text: CharSequence, start: Int, end: Int, fm: android.graphics.Paint.FontMetricsInt?): Int = w(text, start, end).toInt()
+    override fun draw(canvas: android.graphics.Canvas, text: CharSequence, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: android.graphics.Paint) {
+        val h = V092.pxf(c, 4f) + (p.descent() - p.ascent()); val cy = (top + bottom) / 2f; val sw = st.strokeWidth / 2
+        canvas.drawRoundRect(android.graphics.RectF(x + sw, cy - h / 2 + sw, x + w(text, start, end) - sw, cy + h / 2 - sw), V092.pxf(c, 8f), V092.pxf(c, 8f), st)
+        canvas.drawText(text, start, end, x + V092.pxf(c, 10f), cy - (p.ascent() + p.descent()) / 2, p)
     }
 }

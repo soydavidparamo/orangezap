@@ -163,7 +163,7 @@ class U7dGuideView(
                 sub.setTextColor(if (f) 0xFF3A3D4A.toInt() else Ui.TEXT_DIM)
                 rt.setTextColor(if (airing) (if (f) Ui.ACCENT_ON_FOCUS else Ui.ACCENT) else if (f) 0xFF3A3D4A.toInt() else Ui.TEXT_DIM) // 0.9.2 (#7)
                 v.animate().cancel()
-                v.animate().scaleX(if (f) 1.02f else 1f).scaleY(if (f) 1.02f else 1f).translationZ(if (f) c.dpf(8f) else 0f)
+                v.animate().scaleX(if (f) V092.SCALE_ROW else 1f).scaleY(if (f) V092.SCALE_ROW else 1f).translationZ(0f) /* M5 */
                     .setStartDelay(0).setDuration(if (f) 160 else 120).setInterpolator(Ui.FOSI).withLayer().start()
                 if (f) { lastRow = this; select(this) }
             }

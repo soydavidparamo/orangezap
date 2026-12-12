@@ -97,7 +97,7 @@ class ZapBarView(
             addView(V092.t(c, "OrangeZap", 52f, Ui.TEXT, true))
             addView(View(c), LinearLayout.LayoutParams(0, 1, 1f))
             if (statusLine != null || !Zapper.orangeInstalled(c)) addView(V092.t(c, hint, 24f, V092.DIM))
-            else addView(KeyHint.row(c, 16f, "◀ ▶" to "Elegir", "OK" to (if (onBack != null) "Abrir" else "Cambiar"), "Atrás" to "Cerrar"))
+            else addView(KeyHint.row(c, 16f, "◀ ▶" to "Elegir", "OK" to (if (onBack != null) "Abrir" else "Cambiar"), "Atrás" to (if (onBack != null) "Salir" else "Cerrar"))) // B42 (David 23:18): en el inicio, Atrás sale
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V092.px(c, 100f)))
         content.addView(Ui.spacer(c, 1, V092.px(c, 24f) - c.dp(8)))
 

@@ -294,10 +294,14 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         errorPanel?.let { e -> // 0.9.2.1: el panel de error gestiona sus teclas; OK largo (≥ 400 ms) enseña el detalle técnico
             val ok = event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER
-            if (ok && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) { errOkDown = event.eventTime; errLong = false }
-            if (ok && event.action == KeyEvent.ACTION_DOWN && event.eventTime - errOkDown >= V092.LONG_PRESS_MS) { if (!errLong) { errLong = true; e.performLongClick() }; return true }
+            if (ok && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                errOkDown = event.eventTime; errLong = false
+                val f = e.findFocus(); if (f != null) { val a = IntArray(2); val b = IntArray(2); f.getLocationInWindow(a); e.getLocationInWindow(b); e.ring.arm(a[0] - b[0] + f.width / 2f, a[1] - b[1] + f.height / 2f) }
+            }
+            if (ok && event.action == KeyEvent.ACTION_DOWN && event.eventTime - errOkDown >= V092.LONG_PRESS_MS) { if (!errLong) { errLong = true; e.ring.done(); e.performLongClick() }; return true }
             // 0.9.2.1: el UP que cierra un OK largo no pulsa además el botón enfocado
             if (ok && event.action == KeyEvent.ACTION_UP && errLong) { errLong = false; return true }
+            if (ok && event.action == KeyEvent.ACTION_UP) e.ring.cancel()
             return e.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
         }
         val p = player

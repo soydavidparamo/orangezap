@@ -117,7 +117,8 @@ class FigmaScreensTest {
         val bMain = field(g, "bMain") as ActionButton
         bMain.setLabel("Ver"); bMain.visibility = View.VISIBLE
         (field(g, "bRecord") as ActionButton).apply { visibility = View.VISIBLE; requiresAccount = true }
-        bMain.post { bMain.isFocusable = true; bMain.requestFocus() }
+        bMain.primary = true; bMain.scaleX = 1.06f; bMain.scaleY = 1.06f
+        (field(g, "bAudio") as ActionButton).setLabel("ES"); (field(g, "bSubs") as ActionButton).setLabel("ES")
         paparazzi.snapshot(root, "G_render")
     }
 
@@ -126,5 +127,40 @@ class FigmaScreensTest {
         val z = ZapBarView(c, onZap = { }, onClose = { }, onGuide = { }, onSettings = { })
         root.addView(z, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         paparazzi.snapshot(root, "A_render")
+    }
+
+    @Test fun a_tarjetas() {
+        val root = stage()
+        val chs = listOf(Channel("104", "M+ 104", 104, false), Channel("a3", "Antena 3 HD", 3, false), Channel("105", "M+ 105", 105, false),
+            Channel("tm", "Telemadrid", 8, false, source = "HLS"), Channel("6", "laSexta", 6, false), Channel("4", "Cuatro", 4, false))
+        val row = CardRow(c, chs, showNumber = true, radiusDp = 12f, safeLeftPx = px(96f), onPick = { }, onFocusIdx = { }, actions = null, onFavChanged = { _, _ -> }, rightEntersButtons = false)
+        root.addView(row, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = px(54f) })
+        row.liveId = "a3"
+        paparazzi.snapshot(root, "A2_render")
+    }
+
+    @Test fun d1_pip_cargando() {
+        val root = stage("Directo de fondo (placeholder)")
+        val w = PipWindow(c, View(c).apply { setBackgroundColor(0xFF000000.toInt()) }, "Antena 3 HD", false)
+        w.mainName = "Antena 3"
+        w.setProgram("Sueños de libertad")
+        root.addView(w)
+        w.setLoading(true)
+        (field(w, "slowVeil") as Runnable).run()
+        paparazzi.snapshot(root, "D1_render")
+    }
+
+    @Test fun b2_aviso_cuenta() {
+        val root = stage()
+        val n = ActionNotice(c, R.drawable.ic_lock, 36f, "Grabar requiere tu cuenta de Orange TV", "La sesión del decodificador sirve para ver, pausar y el PiP, pero no para grabar. Inicia sesión una vez en Ajustes de cuenta y podrás grabar desde el banner.", 1100f, 40f, 32f, 16f, onBack = { }) { lp ->
+            lp.gravity = Gravity.TOP or Gravity.START; lp.leftMargin = px(350f); lp.topMargin = px(296f) }
+        n.action("Abrir Ajustes de cuenta", R.drawable.ic_settings) { }.primary = true
+        n.action("Ahora no", R.drawable.ic_close) { }
+        n.shown()
+        root.addView(n, FrameLayout.LayoutParams(-1, -1))
+        val ring = LongPressRing(c); root.addView(ring, FrameLayout.LayoutParams(px(96f), px(96f)))
+        ring.translationX = px(1700f).toFloat(); ring.translationY = px(100f).toFloat(); ring.visibility = View.VISIBLE
+        val pf = ring.javaClass.getDeclaredField("p"); pf.isAccessible = true; pf.setFloat(ring, 0.5f)
+        paparazzi.snapshot(root, "B2_render")
     }
 }

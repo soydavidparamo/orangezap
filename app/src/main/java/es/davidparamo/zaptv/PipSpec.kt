@@ -42,7 +42,7 @@ object PipSpec {
     const val PANEL_R = 16f                // esquinas superiores de canal/programa; las 4 de las teclas
     const val PANEL_PAD_X = 20f
     const val PANEL_PAD_Y = 8f
-    const val PANEL_DARK = 0x99000000.toInt()  // negro 60 %
+    const val PANEL_DARK = 0xCC000000.toInt()  // 0.9.2.1 (Figma D1 258-640): negro 80 %
     const val PANEL_LIGHT = 0xFFFFFFFF.toInt()
     /** Texto del Figma: Inter Bold 20 px. En la tele se pidió más grande (B20): 28 px (14 sp). */
     const val TEXT_FIGMA_PX = 20f

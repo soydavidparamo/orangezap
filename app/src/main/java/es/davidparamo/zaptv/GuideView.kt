@@ -122,7 +122,7 @@ class GuideView(
                 sub.setTextColor(if (f) 0xFF3A3D4A.toInt() else Ui.TEXT_DIM)
                 rt.setTextColor(if (kind == Kind.AIRING) (if (f) Ui.ACCENT_ON_FOCUS else Ui.ACCENT) else if (f) 0xFF3A3D4A.toInt() else Ui.TEXT_DIM) // 0.9.2 (#7)
                 v.animate().cancel()
-                v.animate().scaleX(if (f) 1.02f else 1f).scaleY(if (f) 1.02f else 1f).translationZ(if (f) c.dpf(8f) else 0f)
+                v.animate().scaleX(if (f) V092.SCALE_ROW else 1f).scaleY(if (f) V092.SCALE_ROW else 1f).translationZ(0f) /* M5: la sombra no es señal */
                     .setStartDelay(0).setDuration(if (f) 160 else 120).setInterpolator(Ui.FOSI).start()
                 if (f) { lastRow = this; select(this) }
             }
@@ -195,11 +195,13 @@ class GuideView(
         // debajo de la sinopsis, como en la guía anterior
         // B44: fila de acciones con hueco 20 px y holgura de 8 px para la escala del foco; si no cabe (Grabar con
         // «Requiere cuenta»), se desplaza en horizontal siguiendo al foco en lugar de salirse por la derecha
-        val btns = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; clipChildren = false; clipToPadding = false; setPadding(V092.px(c, 8f), V092.px(c, 8f), V092.px(c, 8f), V092.px(c, 8f)) }
+        val btns = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; clipChildren = false; clipToPadding = false; setPadding(V092.px(c, 16f), V092.px(c, 12f), V092.px(c, 16f), V092.px(c, 12f)) } // holgura para la escala 1,06 (≤ 6 px) sin recorte
         buttons.forEachIndexed { i, b ->
             b.isFocusable = false
             val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, V092.px(c, 64f)).apply { if (i > 0) leftMargin = V092.px(c, 20f) }
-            if (b !== bMain && b !== bRecord) { b.setPadding(V092.px(c, 16f), 0, V092.px(c, 16f), 0); lp.width = V092.px(c, 64f) }
+            // audio y subtítulos: insignia «ES»/«EN»… como texto del botón (se ensanchan); resto solo icono 64×64
+            if (b === bAudio || b === bSubs) { b.setPadding(V092.px(c, 16f), 0, V092.px(c, 20f), 0); b.minimumWidth = V092.px(c, 64f) }
+            else if (b !== bMain && b !== bRecord) { b.setPadding(V092.px(c, 16f), 0, V092.px(c, 16f), 0); lp.width = V092.px(c, 64f) }
             else if (b === bRecord) b.setPadding(V092.px(c, 16f), 0, V092.px(c, 16f), 0)
             btns.addView(b, lp)
         }
@@ -212,19 +214,19 @@ class GuideView(
         // borde derecho). Todo va en flujo vertical sin desplazamientos fijos y termina en la zona segura (x = 1824 px).
         val detail = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL; clipChildren = true; clipToPadding = true
-            setPadding(V092.px(c, 8f), 0, 0, 0)
+            setPadding(V092.px(c, 16f), 0, 0, 0)
             addView(dImage, LinearLayout.LayoutParams(c.dp(256), c.dp(144)))
             addView(dTitle, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(12) })
             addView(dSub, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(3) })
             addView(dMeta, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(6) })
             addView(dState, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(3) })
             addView(descBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = V092.px(c, 16f) })
-            addView(btnScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = V092.px(c, 16f); leftMargin = -V092.px(c, 8f) })
+            addView(btnScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = V092.px(c, 16f - 12f); leftMargin = -V092.px(c, 16f) })
         }
         val body = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL; clipChildren = false
             addView(listBox, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply { leftMargin = -c.dp(10) })
-            addView(detail, LinearLayout.LayoutParams(V092.px(c, 760f + 8f), LinearLayout.LayoutParams.MATCH_PARENT).apply { leftMargin = V092.px(c, 56f - 8f) })
+            addView(detail, LinearLayout.LayoutParams(V092.px(c, 760f + 16f), LinearLayout.LayoutParams.MATCH_PARENT).apply { leftMargin = V092.px(c, 56f - 16f) })
         }
         col.addView(body, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = c.dp(6) })
         addView(col, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
