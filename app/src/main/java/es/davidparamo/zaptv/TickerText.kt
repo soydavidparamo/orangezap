@@ -22,6 +22,7 @@ import android.widget.TextView
  */
 class TickerText(c: Context) : TextView(c) {
     private var shift = 0f
+    private var holdUntil = 0L
     private var loop = 0f
     private var rolling = false
     private var last = 0L
@@ -176,10 +177,13 @@ class TickerText(c: Context) : TextView(c) {
     private fun step() {
         if (!rolling || loop <= 0f || !isShown) return
         val now = SystemClock.uptimeMillis()
+        // 0.9.2 (M2): el principio se lee completo (pausa) antes de empezar y en cada vuelta
+        if (last == 0L) holdUntil = now + START_PAUSE_MS
+        if (now < holdUntil) { last = now; return }
         val dt = if (last == 0L) 0f else (now - last) / 1000f
         last = now
         shift += SPEED * dt
-        while (shift >= loop) shift -= loop
+        if (shift >= loop) { shift = 0f; holdUntil = now + START_PAUSE_MS }
         // solo esta vista, no el padre (FullRedrawFrame no debe enterarse como árbol completo)
         invalidate(paddingLeft, 0, (width - paddingRight).coerceAtLeast(paddingLeft), height)
     }
@@ -229,5 +233,6 @@ class TickerText(c: Context) : TextView(c) {
     companion object {
         private const val SPEED = 48f // px/s a densidad 2 ≈ 24 dp/s, leíble en tele
         private const val GAP_DP = 48f
+        private const val START_PAUSE_MS = 1200L
     }
 }

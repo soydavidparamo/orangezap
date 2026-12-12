@@ -54,7 +54,7 @@ object ActiveStates {
 class LogoTile(c: Context, private val wDp: Int, private val hDp: Int, focused: Boolean) : FrameLayout(c) {
     private val logo = ImageView(c).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
     private val name = Ui.text(c, "", 10f, Color.WHITE, true).apply { gravity = Gravity.CENTER; maxLines = 2 }
-    private val num = Ui.text(c, "", if (focused) 10f else 9f, 0xCCFFFFFF.toInt(), true)
+    private val num = Ui.text(c, "", if (focused) 14f else 12f, 0xE6FFFFFF.toInt(), true) // 0.9.2 (#13/#4)
     private val radius = c.dpf(if (focused) 13f else 8f)
     private val stroke = if (focused) c.dp(4) else c.dp(1)
     private val strokeColor = if (focused) Color.WHITE else Ui.STROKE
@@ -185,10 +185,10 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
         // recortarlo lo hacía desaparecer. La columna sube: su base queda 8 dp por encima de las pastillas (margen
         // inferior = 8 dp de aire bajo la pastilla + 32 dp de pastilla + 8 dp de separación), sin recortes.
         col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; clipChildren = false; clipToPadding = false }
-        val alphas = floatArrayOf(0.10f, 0.25f, 0.40f)
+        val alphas = floatArrayOf(0.50f, 0.60f, 0.70f) // 0.9.2 (#13): vecinas legibles (antes 0,10/0,25/0,40)
         tiles.forEachIndexed { i, t -> t.alpha = alphas[i]; col.addView(t, LinearLayout.LayoutParams(a.dp(56), a.dp(48)).apply { bottomMargin = a.dp(8) }) }
         col.addView(focusTile, LinearLayout.LayoutParams(a.dp(109), a.dp(61)).apply { bottomMargin = a.dp(8); topMargin = a.dp(4) })
-        below.alpha = 0.4f
+        below.alpha = 0.7f
         col.addView(below, LinearLayout.LayoutParams(a.dp(56), a.dp(48)))
         // información
         Ui.clipRound(image, 8f)
@@ -219,7 +219,10 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
         listOf(b0, bPip, bAudio, bSubs).forEachIndexed { i, b ->
             b.isFocusable = false
             b.setPadding(0, 0, 0, 0)
-            buttons.addView(b, LinearLayout.LayoutParams(a.dp(48), a.dp(32)).apply { if (i > 0) leftMargin = a.dp(10) })
+            b.minWidth = a.dp(48); b.minimumWidth = a.dp(48)
+            // 0.9.2 (#3): solo icono en reposo; con foco se expande con su etiqueta
+            b.focusLabel = when (b) { b0 -> "Favorito"; bPip -> "Ver en PiP"; bAudio -> "Audio"; else -> "Subtítulos" }
+            buttons.addView(b, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, a.dp(32)).apply { if (i > 0) leftMargin = a.dp(10) })
         }
         listOf(b1, b2, b4, b3).forEach { b ->
             b.isFocusable = false
@@ -420,6 +423,7 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
         b1.enabledAction = p != null
         b2.enabledAction = ch != null && p != null && act != null && act.canRestart(ch, p)
         b3.enabledAction = p != null && p.endMs > System.currentTimeMillis() // 0.9.1.2: sin cuenta, el aviso sale al pulsar
+        b3.requiresAccount = !OrangeAccount.configured(a) // 0.9.2 (M14): candado «Requiere cuenta» antes de pulsar
         b4.enabledAction = ch != null && act != null && act.canCatchup(ch)
         ActiveStates.apply(act, ch, bPip, bAudio, bSubs)
         if (!interactive) allButtons.forEach { it.isFocusable = false }
@@ -500,16 +504,18 @@ class StatusPill(c: Context) : android.widget.TextView(c) {
     private var sticky = false
     private var isLoading = false
     private val clear = Runnable { fadeOut() }
+    /** 0.9.2 (M7): la espera larga cambia el texto y dice cómo salir. */
+    private val slow = Runnable { if (isLoading && visibility == VISIBLE) show("Sigue cargando… · Atrás para cancelar", autoClearMs = 14_000, loading = true) }
     private var pendingShow: Runnable? = null
 
     init {
-        textSize = 11f
+        textSize = 12f // 0.9.2 (#4/M12): 11 → 12 sp
         typeface = Ui.font(c, true)
         fontFeatureSettings = Ui.TNUM
         includeFontPadding = false
         setTextColor(Color.WHITE)
-        setPadding(c.dp(12), c.dp(6), c.dp(12), c.dp(6))
-        background = Ui.rounded(0xB3000000.toInt(), Ui.PILL)
+        setPadding(c.dp(14), c.dp(7), c.dp(14), c.dp(7))
+        background = Ui.rounded(Ui.NOTICE_BG, Ui.PILL) // 0.9.2: fondo del sistema de avisos (antes negro 70 %)
         maxWidth = c.dp(420)
         maxLines = 2
         elevation = c.dpf(4f)
@@ -519,7 +525,7 @@ class StatusPill(c: Context) : android.widget.TextView(c) {
     fun show(msg: String?, sticky: Boolean = false, autoClearMs: Long = 0, loading: Boolean = false) {
         ui.removeCallbacks(clear)
         pendingShow?.let { ui.removeCallbacks(it) }; pendingShow = null
-        if (msg == null) { this.sticky = false; isLoading = false; fadeOut(); return }
+        if (msg == null) { ui.removeCallbacks(slow); this.sticky = false; isLoading = false; fadeOut(); return }
         if (this.sticky && !sticky && loading) return // un aviso fijo no lo tapa un "Cargando…"
         this.sticky = sticky
         isLoading = loading
@@ -538,6 +544,8 @@ class StatusPill(c: Context) : android.widget.TextView(c) {
             }
         }
         if (loading && visibility != VISIBLE) { pendingShow = r; ui.postDelayed(r, 600) } else r.run()
+        ui.removeCallbacks(slow)
+        if (loading && msg.startsWith("Cargando")) ui.postDelayed(slow, 4600) // 0.9.2 (M7/M12): a los ≈ 8 s desde la sintonía
         val auto = when { sticky -> 0L; autoClearMs > 0 -> autoClearMs; loading -> 20_000L; else -> 3500L }
         if (auto > 0) ui.postDelayed(clear, auto)
     }
@@ -545,6 +553,7 @@ class StatusPill(c: Context) : android.widget.TextView(c) {
     /** Hay imagen: fuera el "Cargando…" (no los avisos fijos ni los mensajes con su propio tiempo). */
     fun videoReady() {
         pendingShow?.let { ui.removeCallbacks(it) }; pendingShow = null
+        ui.removeCallbacks(slow)
         if (isLoading && !sticky) { isLoading = false; ui.removeCallbacks(clear); fadeOut() }
     }
 
