@@ -146,7 +146,7 @@ class ZapBarView(
         content.addView(android.widget.HorizontalScrollView(c).apply {
             isHorizontalScrollBarEnabled = false; isFocusable = false; clipChildren = false; clipToPadding = false; overScrollMode = OVER_SCROLL_NEVER
             addView(tabRow)
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = -c.dp(8); bottomMargin = V092.px(c, 24f) - c.dp(8) })
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = -c.dp(8); bottomMargin = V092.px(c, 24f) - c.dp(8) + V092.px(c, 7f) }) // Figma «Pestañas»: marco de 72 px con chips de 65 (7 px libres debajo)
         // título de sección (Figma: «Recientes», Bold 30 px)
         content.addView(sectionTitle, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         firstFocus = tabPills.firstOrNull()?.second
@@ -154,7 +154,7 @@ class ZapBarView(
         (rowHost.parent as? android.view.ViewGroup)?.removeView(rowHost)
         rowHost.removeAllViews()
         content.addView(rowHost, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            setMargins(-c.dp(SAFE_DP), V092.px(c, 12f), -c.dp(SAFE_DP), V092.px(c, 33f)) // 0.9.3: tarjetas en y 812, bloque hasta y 1026
+            setMargins(-c.dp(SAFE_DP), V092.px(c, 12f), -c.dp(SAFE_DP), V092.px(c, 52f)) // 0.9.3: tarjetas en y 812, bloque hasta y 1026 (columna de tarjeta 150 px: 109 + nombre 41)
         })
         val start = if (curTab != ' ' && tabs.any { it.key == curTab }) curTab else if (ChannelStore.recents(c).isNotEmpty()) 'R' else 'F'
         curTab = ' '

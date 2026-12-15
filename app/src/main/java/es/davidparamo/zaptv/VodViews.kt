@@ -426,7 +426,7 @@ class VodLoadingView(c: Context, title: String, episode: String) : FrameLayout(c
     init {
         setBackgroundColor(Color.BLACK)
         val col = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-        col.addView(V092.spinner(c, 40f).also { (it as android.widget.ProgressBar).indeterminateTintList = android.content.res.ColorStateList.valueOf(V092.ACCENT) })
+        col.addView(V092.spinner(c, 40f).also { (it as SpinnerView).color = V092.ACCENT })
         col.addView(V092.t(c, title, 44f, V092.TEXT, true).apply { gravity = Gravity.CENTER; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; visibility = if (title.isBlank()) GONE else VISIBLE },
             LinearLayout.LayoutParams(-2, -2).apply { topMargin = V092.px(c, 16f) })
         col.addView(V092.t(c, episode, 28f, V092.W80, true).apply { gravity = Gravity.CENTER; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; visibility = if (episode.isBlank()) GONE else VISIBLE },

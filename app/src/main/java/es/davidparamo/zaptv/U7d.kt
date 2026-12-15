@@ -251,7 +251,8 @@ class U7dGuideView(
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, -2).apply { topMargin = -V092.px(c, 22f) })
         noteView = note
         col.addView(header, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        list.setPadding(c.dp(10), 0, c.dp(10), c.dp(16))
+        // Figma 3.5: con Hoy al final de la lista, la última fila (enfocada) acaba en y 848: 168 px libres bajo ella (56 del fundido + una fila)
+        list.setPadding(c.dp(10), 0, c.dp(10), V092.px(c, 168f))
         scroller.addView(list)
         val listBox = FrameLayout(c).apply { clipChildren = true; clipToPadding = true }
         listBox.addView(scroller, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -260,6 +261,11 @@ class U7dGuideView(
             background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(0xFF080A10.toInt(), 0xF0080A10.toInt(), 0xC8080A10.toInt(), 0x8C080A10.toInt(), 0x48080A10, 0x18080A10, 0x00080A10)).apply { setDither(true) }
         }, LayoutParams(LayoutParams.MATCH_PARENT, c.dp(28), Gravity.TOP))
+        // Figma «Fundido inferior» (96,960 932×56): la lista se recorta en y 1016 y se funde los últimos 56 px
+        listBox.addView(View(c).apply {
+            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0x00080A10, 0x18080A10, 0x48080A10, 0x8C080A10.toInt(), 0xC8080A10.toInt(), 0xF0080A10.toInt(), 0xFF080A10.toInt())).apply { setDither(true) }
+        }, LayoutParams(LayoutParams.MATCH_PARENT, V092.px(c, 56f), Gravity.BOTTOM))
         Ui.clipRound(dImage, 12f)
         val btns = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; clipChildren = false; clipToPadding = false; setPadding(V092.px(c, 16f), V092.px(c, 12f), V092.px(c, 16f), V092.px(c, 12f)) }
         buttons.forEachIndexed { i, b ->
@@ -285,7 +291,7 @@ class U7dGuideView(
         }
         val body = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL; clipChildren = false
-            addView(listBox, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+            addView(listBox, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply { bottomMargin = V092.px(c, 32f) }) // Figma: lista 96,296 932×720 (hasta y 1016)
             addView(detail, LinearLayout.LayoutParams(V092.px(c, 760f + 16f), LinearLayout.LayoutParams.MATCH_PARENT).apply { leftMargin = V092.px(c, 20f) })
         }
         col.addView(body, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = V092.px(c, 7f) })
@@ -354,7 +360,7 @@ class U7dGuideView(
         for (d in l) {
             val r = Row(d, CatchupStore.available(c, channel, d, now) && d.end <= now, d.start <= now && now < d.end)
             rows += r
-            list.addView(r, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, c.dp(56)).apply { topMargin = c.dp(6) })
+            list.addView(r, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, c.dp(56)).apply { topMargin = if (list.childCount == 0) V092.px(c, 10f) else c.dp(6) }) // Figma 3.3: la primera fila arranca 10 px bajo la lista (y 306)
         }
         empty.visibility = if (rows.isEmpty()) VISIBLE else GONE
         dayNoCu = l.isNotEmpty() && l.all { it.flags == 0 }; refreshNotice()
@@ -368,7 +374,7 @@ class U7dGuideView(
         }
         if (focusList && target != null) {
             target.requestFocus()
-            Ui.afterLayout(scroller) { scroller.scrollTo(0, (target.top - scroller.height / 2 + target.height / 2).coerceAtLeast(0)); if (!target.isFocused && focusList) target.requestFocus() }
+            Ui.afterLayout(scroller) { scroller.scrollTo(0, V092.listScrollY(c, target.top, target.height, scroller.height)); if (!target.isFocused && focusList) target.requestFocus() }
         } else if (target != null) { lastRow = target; select(target) }
         else if (!focusList) dayPills[dayIdx].let { if (!it.isFocused && findFocus() !is Ui.Pill) it.requestFocus() }
         // entrada escalonada de las filas visibles

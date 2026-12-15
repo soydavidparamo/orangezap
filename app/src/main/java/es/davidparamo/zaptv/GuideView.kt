@@ -227,6 +227,11 @@ class GuideView(
             background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(0xFF080A10.toInt(), 0xF0080A10.toInt(), 0xC8080A10.toInt(), 0x8C080A10.toInt(), 0x48080A10, 0x18080A10, 0x00080A10)).apply { setDither(true) }
         }, LayoutParams(LayoutParams.MATCH_PARENT, c.dp(28), Gravity.TOP))
+        // Figma «Fundido inferior» (96,960 932×56): la lista se recorta en y 1016 y se funde los últimos 56 px
+        listBox.addView(View(c).apply {
+            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0x00080A10, 0x18080A10, 0x48080A10, 0x8C080A10.toInt(), 0xC8080A10.toInt(), 0xF0080A10.toInt(), 0xFF080A10.toInt())).apply { setDither(true) }
+        }, LayoutParams(LayoutParams.MATCH_PARENT, V092.px(c, 56f), Gravity.BOTTOM))
         for (i in 0 until 7) skeleton.addView(View(c).apply { background = Ui.rounded(0x1AFFFFFF, c.dpf(14f)) },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V092.px(c, 112f)).apply { topMargin = V092.px(c, 12f) })
         Ui.clipRound(dImage, 12f)
@@ -266,7 +271,7 @@ class GuideView(
         btnBox = btnScroll
         val body = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL; clipChildren = false
-            addView(listBox, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+            addView(listBox, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply { bottomMargin = V092.px(c, 32f) }) // Figma: lista 96,296 932×720 (hasta y 1016)
             addView(detail, LinearLayout.LayoutParams(V092.px(c, 760f + 16f), LinearLayout.LayoutParams.MATCH_PARENT).apply { leftMargin = V092.px(c, 20f) }) // lista 932 px (filas 116…1008), ficha en x 1064
         }
         col.addView(body, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = V092.px(c, 7f) }) // lista e imagen en y = 296
@@ -404,7 +409,7 @@ class GuideView(
             val kind = when { d.end <= now -> Kind.PAST; d.start <= now -> Kind.AIRING; else -> Kind.FUTURE }
             val r = Row(d, kind, kind == Kind.PAST && CatchupStore.available(c, channel, d, now))
             rows += r
-            list.addView(r, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, c.dp(56)).apply { topMargin = c.dp(6) })
+            list.addView(r, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, c.dp(56)).apply { topMargin = if (list.childCount == 0) V092.px(c, 10f) else c.dp(6) }) // Figma 3.3: la primera fila arranca 10 px bajo la lista (y 306)
         }
         empty.visibility = if (rows.isEmpty()) VISIBLE else GONE
         if (rows.isEmpty()) { empty.text = "No hay programación este día"; clearDetail() }
@@ -419,10 +424,10 @@ class GuideView(
         }
         if (focusList && target != null) {
             target.requestFocus()
-            Ui.afterLayout(scroller) { scroller.scrollTo(0, (target.top - scroller.height / 2 + target.height / 2).coerceAtLeast(0)); if (!target.isFocused && focusList && !inButtons) target.requestFocus() }
+            Ui.afterLayout(scroller) { scroller.scrollTo(0, V092.listScrollY(c, target.top, target.height, scroller.height)); if (!target.isFocused && focusList && !inButtons) target.requestFocus() }
         } else if (target != null) {
             lastRow = target; select(target)
-            Ui.afterLayout(scroller) { scroller.scrollTo(0, (target.top - scroller.height / 2 + target.height / 2).coerceAtLeast(0)) }
+            Ui.afterLayout(scroller) { scroller.scrollTo(0, V092.listScrollY(c, target.top, target.height, scroller.height)) }
         }
         Ui.afterLayout(list) {
             val top = scroller.scrollY; val bottom = top + scroller.height

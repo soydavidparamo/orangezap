@@ -63,7 +63,7 @@ class FocusFicha(c: Context, private val actions: BannerActions?, private val on
         texts.orientation = VERTICAL
         texts.clipChildren = false; texts.clipToPadding = false
         texts.addView(title, LayoutParams(LayoutParams.MATCH_PARENT, px(48f)))
-        texts.addView(time, LayoutParams(LayoutParams.WRAP_CONTENT, px(36f)).apply { topMargin = px(8f) })
+        texts.addView(time, LayoutParams(LayoutParams.WRAP_CONTENT, px(if (widthFigPx < 1015f) 34f else 36f)).apply { topMargin = px(8f) }) // Figma: 34 px en el inicio (1.1), 36 en la miniguía (3.1)
         texts.addView(desc, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = px(8f) })
         texts.addView(bar, LayoutParams(px(420f), px(6f)).apply { topMargin = px(8f) })
         btnRow.orientation = HORIZONTAL; btnRow.clipChildren = false; btnRow.clipToPadding = false
@@ -268,7 +268,7 @@ class CardRow(
                     // 0.9.3 (Figma 3.1): la tarjeta enfocada crece hacia la derecha y abajo (218×122) y el nombre va 10 px debajo
                     card.pivotX = 0f; card.pivotY = 0f
                     addView(label, LinearLayout.LayoutParams(m.w, V092.px(c, 33f)).apply { topMargin = V092.px(c, 23f) })
-                } else addView(label, LinearLayout.LayoutParams(m.w, c.dp(20)).apply { topMargin = c.dp(10); gravity = Gravity.CENTER_HORIZONTAL })
+                } else addView(label, LinearLayout.LayoutParams(m.w, V092.px(c, 41f)).apply { gravity = Gravity.CENTER_HORIZONTAL }) // Figma 1.1 «Nombre»: 41 px de alto justo bajo la tarjeta (y 921)
             }
             row.addView(col, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = m.gap })
             cards += card; labels += label
@@ -317,13 +317,13 @@ class CardRow(
             // 0.8.9: sin el número en círculo junto al nombre (se cortaba); el número queda solo bajo el logo
             // 0.8.26 (B23): el nombre no ensancha la columna (elipsis o ticker dentro de m.w)
             gravity = Gravity.CENTER
-            setPadding(0, V092.px(c, 8f), 0, 0)
+            setPadding(0, V092.px(c, 8f), 0, 0) // Figma: 8 px arriba; el contenido (24 + 8 + nombre) va centrado en la caja de 195 px
             // 0.9.2.1 (Figma 257-521 GuideItem «Nombre»): número en círculo blanco 15 % + nombre Bold 26,88 px, hueco 8 px
             ch.lcn?.let { n ->
                 addView(V092.t(c, n.toString(), 24f, 0xCCFFFFFF.toInt(), true).apply {
                     gravity = Gravity.CENTER; background = V092.pill(0x26FFFFFF)
-                    minWidth = V092.px(c, 36f); minHeight = V092.px(c, 36f); setPadding(V092.px(c, 6f), 0, V092.px(c, 6f), 0)
-                }, LinearLayout.LayoutParams(-2, V092.px(c, 36f)).apply { rightMargin = V092.px(c, 8f) })
+                    minWidth = V092.px(c, 24f); minHeight = V092.px(c, 24f); setPadding(V092.px(c, 2f), 0, V092.px(c, 2f), 0); includeFontPadding = false // Figma «Frame 4»: círculo de 24 px
+                }, LinearLayout.LayoutParams(-2, V092.px(c, 24f)).apply { rightMargin = V092.px(c, 8f) })
             }
             addView(Ui.text(c, ch.name, 13.44f, Color.WHITE, true).apply { maxLines = 1 }, LinearLayout.LayoutParams(0, -2, 1f))
         }

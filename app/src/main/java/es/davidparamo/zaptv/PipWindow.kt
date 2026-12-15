@@ -65,7 +65,7 @@ class PipWindow(c: Context, val content: View, title: String, val small: Boolean
     private val veil = LinearLayout(c).apply {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
         setBackgroundColor(S.VEIL_COLOR); setPadding(fi(40f), 0, fi(40f), 0)
-        addView(V092.spinner(c, 40f * sc).also { (it as android.widget.ProgressBar).indeterminateTintList = android.content.res.ColorStateList.valueOf(V092.ACCENT) })
+        addView(V092.spinner(c, 40f * sc).also { (it as SpinnerView).color = V092.ACCENT })
         addView(veilTitle, LinearLayout.LayoutParams(-2, -2).apply { topMargin = fi(14f) })
         addView(veilSub, LinearLayout.LayoutParams(-1, -2).apply { topMargin = fi(14f) })
     }

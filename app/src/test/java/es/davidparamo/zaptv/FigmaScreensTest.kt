@@ -73,7 +73,10 @@ class FigmaScreensTest {
         val g = U7dGuideView(c, a3, { _, _ -> }, { }, { }, { })
         root.addView(g, FrameLayout.LayoutParams(-1, -1))
         val m = 60_000L
-        val l = listOf(
+        // el día entero hasta ahora (Hoy empieza a las 00:00): ocho programas antes de «La ruleta de la suerte»
+        val early = listOf("Informativos de la mañana", "Espejo público", "Cocina abierta", "Atrápame si puedes", "Más vale tarde", "Tu cara me suena", "Cine de tarde", "Minutos musicales")
+            .mapIndexed { i, n -> EpgDetails.Detail(now - (222 + 60 * (8 - i)) * m, now - (222 + 60 * (7 - i)) * m, n, null, "e" + i, null) }
+        val l = early + listOf(
             EpgDetails.Detail(now - 222 * m, now - 147 * m, "La ruleta de la suerte", null, "q1", null),
             EpgDetails.Detail(now - 147 * m, now - 87 * m, "Antena 3 Noticias 1", null, "q2", null),
             EpgDetails.Detail(now - 87 * m, now - 62 * m, "Deportes", null, "q3", null),
@@ -251,6 +254,7 @@ class FigmaScreensTest {
         val v = LoginView(c, { _, _ -> }, { }, { }, { })
         root.addView(v, FrameLayout.LayoutParams(-1, -1))
         v.userField?.setText("david@…")
+        v.passField?.transformationMethod = android.text.method.PasswordTransformationMethod.getInstance() // layoutlib no la aplica desde inputType; en el aparato sí
         v.passField?.setText("12345678")
         dump(root, "P38")
         paparazzi.snapshot(root, "P38_render", 1000L)
@@ -395,7 +399,7 @@ class FigmaScreensTest {
         fun walk(v: View, d: Int) {
             if (v.visibility == View.GONE) return
             val a = IntArray(2); var x = 0f; var y = 0f; var p: View? = v
-            while (p != null && p !== root) { x += p.left + p.translationX - (if (p.parent is View && p.parent !== root) (p.parent as View).scrollX else 0); y += p.top + p.translationY; p = p.parent as? View }
+            while (p != null && p !== root) { x += p.left + p.translationX - (if (p.parent is View && p.parent !== root) (p.parent as View).scrollX else 0); y += p.top + p.translationY - (if (p.parent is View && p.parent !== root) (p.parent as View).scrollY else 0); p = p.parent as? View }
             val txt = (v as? android.widget.TextView)?.text?.toString()?.take(40)?.let { " \"" + it + "\"" } ?: ""
             sb.append("  ".repeat(d)).append(v.javaClass.simpleName).append(' ').append(x.toInt()).append(',').append(y.toInt()).append(' ').append(v.width).append('x').append(v.height)
                 .append(if (v.visibility == View.INVISIBLE) " (invisible)" else "").append(txt).append('\n')
@@ -459,7 +463,7 @@ class FigmaScreensTest {
         val sc = field(g, "scroller") as android.widget.ScrollView
         val row = root.findFocus() ?: return
         val max = (sc.getChildAt(0).height - sc.height).coerceAtLeast(0)
-        sc.scrollTo(0, (row.top - sc.height / 2 + row.height / 2).coerceIn(0, max))
+        sc.scrollTo(0, V092.listScrollY(c, row.top, row.height, sc.height).coerceIn(0, max))
     }
 
     /** layoutlib ejecuta los post antes del primer layout: se mide y se centra Hoy a mano, como hace markDay en el aparato. */
@@ -502,9 +506,10 @@ class FigmaScreensTest {
     }
 
     @Test fun a_inicio() {
-        // layoutlib no guarda preferencias (sin Recientes): la fila de Favoritos lleva los canales de «Recientes» del Figma
-        ChannelStore.save(c, listOf(Channel("104", "M+ 104", 104, true), Channel("a3", "Antena 3 HD", 3, true), Channel("105", "M+ 105", 105, true),
-            Channel("t8", "Telemadrid", 8, true, source = "HLS"), Channel("s6", "laSexta", 6, true), Channel("c4", "Cuatro", 4, true)))
+        // Figma 1.1: pestaña Recientes enfocada y fila Recientes (layoutlib no escribe preferencias: gancho Prefs.testRecents)
+        ChannelStore.save(c, listOf(Channel("104", "M+ 104", 104, false), Channel("a3", "Antena 3 HD", 3, false), Channel("105", "M+ 105", 105, false),
+            Channel("t8", "Telemadrid", 8, false, source = "HLS"), Channel("s6", "laSexta", 6, false), Channel("c4", "Cuatro", 4, false)))
+        Prefs.testRecents = listOf("104", "a3", "105", "t8", "s6", "c4")
         val m = 60_000L
         java.io.File(ChannelStore.file(c).parentFile, "epg.json").writeText(org.json.JSONObject().put("programs", org.json.JSONObject()
             .put("a3", org.json.JSONArray().put(org.json.JSONObject().put("title", "Sueños de libertad").put("start", now - 27 * m).put("end", now + 38 * m)))).toString())
@@ -514,9 +519,10 @@ class FigmaScreensTest {
         z.liveId = "a3"
         (field(z, "tabPills") as List<*>).firstOrNull()?.let { (it as Pair<*, *>).second as View }?.let { it.isFocusableInTouchMode = true; it.requestFocus() }
         z.javaClass.getDeclaredMethod("selectTab", Char::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
-            .apply { isAccessible = true }.invoke(z, 'F', false, false)
+            .apply { isAccessible = true }.invoke(z, 'R', false, false)
         dump(root, "A11")
         paparazzi.snapshot(root, "A_render", 1000L)
+        Prefs.testRecents = null
     }
 
     @Test fun a_tarjetas() {
@@ -527,6 +533,32 @@ class FigmaScreensTest {
         root.addView(row, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = px(54f) })
         row.liveId = "a3"
         paparazzi.snapshot(root, "A2_render", 1000L)
+    }
+
+    /** Figma 6.1 (296-2113): PiP cargando 0–4 s, solo «Cargando…» (canal Telemadrid). */
+    @Test fun u_pip_cargando_inicio() {
+        val root = pipStage()
+        val w = PipWindow(c, View(c).apply { setBackgroundColor(0xFF000000.toInt()) }, "Telemadrid", false)
+        w.mainName = "Antena 3"
+        w.setProgram("La Tarde de Telemadrid")
+        root.addView(w)
+        w.place(3, false)
+        w.setLoading(true)
+        paparazzi.snapshot(root, "U61_render", 1000L)
+    }
+
+    /** Figma 6.2D (258-653): aviso «PiP no disponible con este canal» (zona segura abajo a la derecha, 760 px). */
+    @Test fun d2_pip_no_disponible() {
+        val root = pipStage()
+        val text = "No hay un segundo decodificador libre con Antena 3 en grande. Prueba otro canal en el PiP o vuelve a intentarlo cuando cambies de canal."
+        val v = ActionNotice(c, R.drawable.ic_pip, 32f, "PiP no disponible con este canal", text, 760f, 36f, 28f, 14f, onBack = { }) { lp ->
+            lp.gravity = Gravity.BOTTOM or Gravity.END; lp.rightMargin = V092.px(c, V092.SAFE_X); lp.bottomMargin = V092.px(c, V092.SAFE_Y)
+        }
+        v.action("Entendido", R.drawable.ic_check) { }.primary = true
+        v.action("Elegir otro canal", R.drawable.ic_pip) { }
+        v.shown()
+        root.addView(v, FrameLayout.LayoutParams(-1, -1))
+        paparazzi.snapshot(root, "D2_render", 1000L)
     }
 
     @Test fun d1_pip_cargando() {
@@ -567,15 +599,27 @@ class FigmaScreensTest {
 
     @Test fun b2_aviso_cuenta() {
         val root = stage()
+        // Figma 1.3b: el banner (tira de canales, ficha, acciones y pistas) queda debajo del aviso, sin botón enfocado
+        val b = BannerView(c, object : BannerActions {
+            override fun canRestart(ch: Channel, p: Program) = true
+            override fun restart(ch: Channel, p: Program) {}
+            override fun record(ch: Channel, p: Program) {}
+            override fun canPip(ch: Channel) = true
+            override fun canCatchup(ch: Channel) = true
+        })
+        root.addView(b, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        val nb = listOf(Channel("6", "laSexta", 6, false), Channel("5", "Telecinco", 5, false), Channel("4", "Cuatro", 4, false), Channel("2", "La 2", 2, false))
+        val pg = Program("Sueños de libertad", now - 26 * 60_000L, now + 39 * 60_000L, null,
+            "Begoña y Andrés se enfrentan a la decisión más difícil desde que llegaron a la colonia, mientras Marta descubre una carta que lo cambia todo en la fábrica de perfumes.")
+        b.setInteractive(true)
+        b.show(Channel("1011", "Antena 3 HD", 3, false), 0, epg = pg to Program("Y ahora, Sonsoles", now + 39 * 60_000L, now + 120 * 60_000L, null), nbOverride = nb)
+        b.shown()
         val n = ActionNotice(c, R.drawable.ic_lock, 36f, "Grabar requiere tu cuenta de Orange TV", "La sesión del decodificador sirve para ver, pausar y el PiP, pero no para grabar. Inicia sesión una vez en Ajustes de cuenta y podrás grabar desde el banner.", 1100f, 40f, 32f, 16f, onBack = { }) { lp ->
             lp.gravity = Gravity.TOP or Gravity.START; lp.leftMargin = px(350f); lp.topMargin = px(296f) }
         n.action("Abrir Ajustes de cuenta", R.drawable.ic_settings) { }.primary = true
         n.action("Ahora no", R.drawable.ic_close) { }
         n.shown()
         root.addView(n, FrameLayout.LayoutParams(-1, -1))
-        val ring = LongPressRing(c); root.addView(ring, FrameLayout.LayoutParams(px(96f), px(96f)))
-        ring.translationX = px(1700f).toFloat(); ring.translationY = px(100f).toFloat(); ring.visibility = View.VISIBLE
-        val pf = ring.javaClass.getDeclaredField("p"); pf.isAccessible = true; pf.setFloat(ring, 0.5f)
         paparazzi.snapshot(root, "B2_render", 1000L)
     }
 }

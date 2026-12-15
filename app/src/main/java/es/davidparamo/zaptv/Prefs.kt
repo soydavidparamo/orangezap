@@ -19,6 +19,8 @@ object Prefs {
     /** Miniguía superpuesta sobre el directo de Orange (solo cuando se pulsa la tecla). */
     /** Solo para las capturas JVM (en layoutlib las preferencias no se pueden escribir). */
     internal var testOverlay: Boolean? = null
+    /** Solo pruebas JVM (layoutlib no escribe preferencias): Recientes de la barra. */
+    internal var testRecents: List<String>? = null
     fun overlayEnabled(c: Context) = testOverlay ?: sp(c).getBoolean("overlayEnabled", true)
     fun setOverlayEnabled(c: Context, v: Boolean) = sp(c).edit().putBoolean("overlayEnabled", v).apply()
 
@@ -84,7 +86,7 @@ object Prefs {
     fun autoHideSeconds(c: Context) = sp(c).getInt("autoHideSeconds", 10)
 
     /** Últimos canales lanzados desde la barra (más reciente primero). */
-    fun recents(c: Context): List<String> =
+    fun recents(c: Context): List<String> = testRecents ?:
         sp(c).getString("recents", "")!!.split('\n').filter { it.isNotBlank() }
 
     fun pushRecent(c: Context, id: String) {

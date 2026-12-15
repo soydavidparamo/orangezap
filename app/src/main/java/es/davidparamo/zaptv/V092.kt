@@ -18,6 +18,13 @@ import android.widget.TextView
  * con [px]: en el Infinity (densidad 320 a 1920×1080) 1 px del Figma = 1 px de pantalla = 0,5 dp.
  */
 object V092 {
+    /**
+     * Desplazamiento vertical de las listas de Guía y Últimos 7 días (Figma 3.2 / 3.5): la fila enfocada va centrada en la lista de
+     * 720 px (y 296–1016) y 16 px más abajo (fila base en y 616). Se limita a 0 y al final de la lista (ScrollView).
+     */
+    fun listScrollY(c: Context, rowTop: Int, rowH: Int, viewportH: Int): Int =
+        (rowTop - (viewportH - rowH) / 2 - px(c, 16f)).coerceAtLeast(0)
+
     // tokens de color (variables del Figma)
     const val TEXT = 0xFFF2F3F7.toInt()          // texto/principal
     const val W80 = 0xCCFFFFFF.toInt()           // texto/blanco-80
@@ -71,9 +78,7 @@ object V092 {
         }
     }
 
-    fun spinner(c: Context, sizePx: Float): View = ProgressBar(c).apply {
-        isIndeterminate = true
-        indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+    fun spinner(c: Context, sizePx: Float): View = SpinnerView(c).apply {
         layoutParams = LinearLayout.LayoutParams(px(c, sizePx), px(c, sizePx))
     }
 
@@ -98,7 +103,7 @@ class KeyHint(c: Context, key: String, action: String) : LinearLayout(c) {
     init {
         orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
         keyText.background = Ui.rounded(0, V092.pxf(c, 8f), 0x66FFFFFF, V092.px(c, 2f))
-        keyText.setPadding(V092.px(c, 10f), V092.px(c, 2f), V092.px(c, 10f), V092.px(c, 2f))
+        keyText.setPadding(V092.px(c, 12f), V092.px(c, 2f), V092.px(c, 12f), V092.px(c, 2f)) // Figma «Tecla»: 2 px de borde + 10 px de relleno a cada lado (OK = 60 px)
         keyText.gravity = Gravity.CENTER
         addView(keyText, LayoutParams(-2, V092.px(c, 37f))) // 0.9.3: «Tecla» mide 37 px de alto en el Figma
         addView(actionText, LayoutParams(-2, -2).apply { leftMargin = V092.px(c, 10f) })
@@ -199,6 +204,7 @@ class ActionButton(c: Context, label: String, private var iconRes: Int, val focu
 
 /** v092/Aviso: píldora 100 px de alto, fondo aviso, 24/28 px, hueco 14 px; Cargando (indicador), Info (i) o Fijo (error + pista). */
 class AvisoView(c: Context) : LinearLayout(c) {
+    private companion object { const val ACCENT_SPIN = 0xFFFF7900.toInt() }
     enum class Kind { LOADING, INFO, FIXED }
     private val spin = V092.spinner(c, 28f)
     private val info = V092.iconView(c, R.drawable.ic_info, 28f, V092.TEXT)
@@ -210,6 +216,7 @@ class AvisoView(c: Context) : LinearLayout(c) {
         background = V092.pill(V092.NOTICE)
         setPadding(V092.px(c, 24f), V092.px(c, 14f), V092.px(c, 28f), V092.px(c, 14f))
         minimumHeight = V092.px(c, 100f)
+        (spin as SpinnerView).color = ACCENT_SPIN // Figma «Indicador de carga»: naranja (acento) en todas las pastillas
         addView(spin); addView(info); addView(err)
         addView(text, LayoutParams(-2, -2).apply { leftMargin = V092.px(c, 14f) })
         addView(hint, LayoutParams(-2, -2).apply { leftMargin = V092.px(c, 14f) })
@@ -224,7 +231,7 @@ class AvisoView(c: Context) : LinearLayout(c) {
         text.text = msg
     }
     /** 0.9.3 (Figma 4.4a): el indicador de la pastilla de carga de Bajo demanda es naranja. */
-    fun spinnerColor(col: Int) { (spin as android.widget.ProgressBar).indeterminateTintList = android.content.res.ColorStateList.valueOf(col) }
+    fun spinnerColor(col: Int) { (spin as SpinnerView).color = col }
 }
 
 /**
@@ -238,7 +245,7 @@ class ErrorPattern(c: Context, title: String, detail: String, footnote: String?,
     init {
         orientation = VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
         val g = V092.px(c, 20f)
-        addView(V092.iconView(c, iconRes, 72f, V092.TEXT))
+        addView(V092.iconView(c, iconRes, 72f, if (iconRes == R.drawable.ic_error) 0xFFFF5A4E.toInt() else V092.TEXT)) // Figma v092/ms/error: #FF5A4E
         addView(titleView, LayoutParams(-1, -2).apply { topMargin = g })
         addView(detailView, LayoutParams(-1, -2).apply { topMargin = g })
         actions.orientation = HORIZONTAL; actions.clipChildren = false; actions.clipToPadding = false

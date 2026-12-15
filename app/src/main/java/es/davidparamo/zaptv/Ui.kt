@@ -416,6 +416,12 @@ class ChannelCard(c: Context, val channel: Channel, private val showNumber: Bool
     private val logoView = ImageView(c).apply { scaleType = ImageView.ScaleType.FIT_CENTER; visibility = GONE }
     private val liveDot = View(c).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.ACCENT) }; visibility = GONE }
     var onFocused: ((ChannelCard, Boolean) -> Unit)? = null
+    private var numView: View? = null
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        numView?.let { n -> val lp = n.layoutParams as LayoutParams; val l = Math.round(w * 93f / 195f); if (lp.leftMargin != l) { lp.leftMargin = l; n.layoutParams = lp } }
+    }
 
     private fun bg(f: Boolean) = Ui.rounded(if (f) base or 0x20000000 else base, context.dpf(radiusDp), if (f) Color.WHITE else Ui.STROKE, context.dp(if (f) 4 else 1))
 
@@ -430,7 +436,9 @@ class ChannelCard(c: Context, val channel: Channel, private val showNumber: Bool
         addView(logoView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply { setMargins(c.dp(16), c.dp(8), c.dp(16), c.dp(bottomPad)) })
         addView(nameView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply { setMargins(c.dp(6), 0, c.dp(6), c.dp(if (showNumber) 6 else 0)) })
         if (showNumber) channel.lcn?.let {
-            addView(Ui.text(c, it.toString(), 14f, 0xCCFFFFFF.toInt(), true), LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = c.dp(2) }) // 0.9.2 (#4): 10 → 14 sp
+            // Figma 1.1 (257-521): el número (Bold 28 px) empieza a 93 de 195 px de ancho y su caja de 34 px sobresale 2 px bajo la tarjeta
+            val nv = Ui.text(c, it.toString(), 14f, 0xCCFFFFFF.toInt(), true); numView = nv
+            addView(nv, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply { bottomMargin = -V092.px(c, 2f); leftMargin = V092.px(c, 93f) })
         }
         if (channel.ott) addView(Ui.ottBadge(c), LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, c.dp(5), c.dp(4)) })
         if (!channel.usable) addView(Ui.text(c, "sin id", 9f, Ui.TEXT_DIM), LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = c.dp(3) })
