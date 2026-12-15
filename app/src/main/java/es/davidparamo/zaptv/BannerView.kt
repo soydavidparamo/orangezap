@@ -287,13 +287,13 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
         // más); lo que se corregía es el recorte VERTICAL: 16 dp de aire arriba y abajo (el HorizontalScrollView recorta siempre a sus límites) dentro de la fila para la escala,
         // la sombra y la marca "ES" del botón enfocado; los márgenes negativos mantienen la fila en su sitio
         btnScroll.isHorizontalFadingEdgeEnabled = false // 0.8.11: sin fundido
-        buttons.setPadding(a.dp(6), V092.px(a, 4f), a.dp(24), V092.px(a, 4f)); buttons.clipChildren = false; buttons.clipToPadding = false
+        buttons.setPadding(a.dp(6), V092.px(a, 32f), a.dp(24), V092.px(a, 32f)) /* 0.9.3.1: 32 px de aire (como la 0.9.2.1) para la escala, la sombra y la marca del foco; el HorizontalScrollView recorta a sus límites */; buttons.clipChildren = false; buttons.clipToPadding = false
         btnScroll.isFocusable = false; btnScroll.descendantFocusability = FOCUS_AFTER_DESCENDANTS
         btnScroll.addView(buttons, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         // 0.9.2.1 (Figma 256-344): «Acciones (scroll horizontal con peek)» con fundido de 160 px a la derecha
         val actionsFrame = FrameLayout(a).apply { clipChildren = false; clipToPadding = false }
 // 0.9.3: marco de 72 px (botones de 64 px a 4 px del borde); antes el fundido MATCH_PARENT estiraba el marco a todo el alto
-        actionsFrame.addView(btnScroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL))
+        actionsFrame.addView(btnScroll, LayoutParams(LayoutParams.MATCH_PARENT, V092.px(a, 128f), Gravity.CENTER_VERTICAL)) // 0.9.3.1: 64 + 2×32 px, centrado en la fila de 72 px (sobresale 28 px sin recorte): los botones siguen en y 836
         actionsFrame.addView(View(a).apply { background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0x000B0C12, 0xFF0B0C12.toInt())) },
             LayoutParams(V092.px(a, 160f), V092.px(a, 72f), Gravity.END))
         box.addView(actionsFrame, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V092.px(a, 72f)).apply { topMargin = V092.px(a, 22f); leftMargin = -a.dp(6) })

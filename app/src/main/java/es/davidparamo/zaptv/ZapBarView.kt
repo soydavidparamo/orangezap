@@ -64,8 +64,9 @@ class ZapBarView(
     private var pillRow: LinearLayout? = null
     private val sectionTitle = V092.t(context, "", 30f, V092.TEXT, true)
     init {
-        // 0.9.3 (Figma 1.1, 257-521): sin velo propio; el bloque va sobre el vídeo (x 96 · y 516 · 1728×510)
-        background = null
+        // 0.9.3.1 (David 21:23): se recupera el velo inferior de la 0.9.2.1. El marco 1.1 del Figma no lo dibuja porque su
+        // fondo es #0B0C12 liso (sin vídeo); sobre el directo real, sin velo, las pestañas y botones (blanco 20 %) no se leen.
+        background = DitherGradient(intArrayOf(Color.TRANSPARENT, 0xD8000000.toInt(), 0xD8000000.toInt(), 0xF805060A.toInt()))
         content.setPadding(context.dp(SAFE_DP), context.dp(topPadDp), context.dp(SAFE_DP), V092.px(context, V092.SAFE_Y)) // 0.9.2.1: zona segura 96/54
         addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         isFocusable = false

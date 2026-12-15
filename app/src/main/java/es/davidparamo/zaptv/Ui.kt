@@ -265,7 +265,7 @@ object Ui {
             if (iconRes == 0) return
             val d = icon(context, iconRes, iconDp, if (focused) Color.BLACK else TEXT)
             if (iconOnly) { centerIcon = d; setCompoundDrawablesRelative(null, null, null, null); invalidate() }
-            else setCompoundDrawablesRelative(d, null, null, null)
+            else { centerIcon = null; setCompoundDrawablesRelative(d, null, null, null); invalidate() } // 0.9.3.1 (David 21:24): al enfocar un botón de icono con etiqueta, el icono centrado ya no se pinta encima
         }
 
         /** Texto visible según foco: etiqueta de foco (#3) y marca «Requiere cuenta» (M14). */

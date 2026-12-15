@@ -30,8 +30,11 @@ class FigmaScreensTest {
     private fun px(v: Float) = V092.px(c, v)
 
     /** Fondo «Vídeo (placeholder)» del Figma: degradado #223044 → #141B27 (55 %) → #0A0D14 y su rótulo. */
+    /** 0.9.3.1: fondo claro que imita un directo luminoso (plató, deporte), para ver el contraste de velos y botones. */
+    private var brightStage = false
     private fun stage(label: String = "Vídeo en directo (placeholder: sin captura de vídeo)"): FrameLayout = FrameLayout(c).apply {
-        background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFF223044.toInt(), 0xFF141B27.toInt(), 0xFF0A0D14.toInt()))
+        background = if (brightStage) GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFFBFD9F2.toInt(), 0xFFE9E2CF.toInt(), 0xFF8FB46A.toInt()))
+            else GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFF223044.toInt(), 0xFF141B27.toInt(), 0xFF0A0D14.toInt()))
         layoutParams = ViewGroup.LayoutParams(1920, 1080)
         addView(V092.t(c, label, 24f, 0x66FFFFFF), FrameLayout.LayoutParams(-2, -2).apply { leftMargin = px(700f); topMargin = px(220f) })
     }
@@ -359,7 +362,7 @@ class FigmaScreensTest {
         b.setInteractive(true)
         b.show(ch, 0, epg = p to nx, nbOverride = nb)
         b.shown()
-        b.focusButtonForPreview(1)
+        b.focusButtonForPreview(bannerFocus)
         paparazzi.snapshot(root, "B1_render", 1000L)
     }
 
@@ -524,6 +527,13 @@ class FigmaScreensTest {
         paparazzi.snapshot(root, "A_render", 1000L)
         Prefs.testRecents = null
     }
+
+    // 0.9.3.1 (David 21:23): las mismas pantallas sobre un directo claro (velo de Inicio y miniguía, botones del banner)
+    @Test fun a_inicio_claro() { brightStage = true; a_inicio() }
+    @Test fun k_miniguia_claro() { brightStage = true; k_miniguia() }
+    @Test fun b1_banner_claro() { brightStage = true; b1_banner() }
+    private var bannerFocus = 1
+    @Test fun b1_banner_favorito() { bannerFocus = 0; b1_banner() }
 
     @Test fun a_tarjetas() {
         val root = stage()

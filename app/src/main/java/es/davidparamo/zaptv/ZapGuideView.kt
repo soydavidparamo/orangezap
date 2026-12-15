@@ -37,7 +37,7 @@ class ZapGuideView(
     init {
         // 0.9.3 (Figma 3.1 «ZapGuideView 0.9.2», 288-1068): bloque en x 96 · y 640 · 1728 px, sin degradado propio;
         // cabecera «Canales» Bold 30 con las pistas a la derecha (100 px), hueco 24 px y la fila de tarjetas (y 764)
-        background = null
+        background = DitherGradient(intArrayOf(Color.TRANSPARENT, 0xCC000000.toInt(), 0xF2000000.toInt())) // 0.9.3.1: velo de la 0.9.2.1 (Figma 3.1 va sobre #0B0C12 liso)
         clipChildren = false
         content.clipChildren = false
         content.clipToPadding = false
