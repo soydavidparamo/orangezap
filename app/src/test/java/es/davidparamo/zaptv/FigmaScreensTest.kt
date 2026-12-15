@@ -532,6 +532,7 @@ class FigmaScreensTest {
     @Test fun a_inicio_claro() { brightStage = true; a_inicio() }
     @Test fun k_miniguia_claro() { brightStage = true; k_miniguia() }
     @Test fun b1_banner_claro() { brightStage = true; b1_banner() }
+    @Test fun i_banner_sinopsis_claro() { brightStage = true; i_banner_sinopsis() }
     private var bannerFocus = 1
     @Test fun b1_banner_favorito() { bannerFocus = 0; b1_banner() }
 

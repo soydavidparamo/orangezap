@@ -204,8 +204,9 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
     }
 
     init {
-        // 0.9.2.1: Figma 256-344 no tiene degradado propio detrás del banner (solo el vídeo): sin fondo
-        background = null
+        // 0.9.3.1 (David 21:23 «te has cargado el degradado»): se recupera el degradado del banner de la 0.9.2 vc45 (5225cd1),
+        // quitado en la 0.9.2.1. Es el fondo de esta vista, así que cubre también el banner con sinopsis (I 1.4) y no cambia el layout.
+        background = DitherGradient(intArrayOf(Color.TRANSPARENT, 0xCC000000.toInt(), 0xF0000000.toInt()))
         setPadding(V092.px(a, 96f), a.dp(56), V092.px(a, 96f), V092.px(a, 54f)) // 0.9.3: Figma B1 256-344, banner y tira acaban en y=1026
         clipChildren = false; clipToPadding = false
         // columna de canales
