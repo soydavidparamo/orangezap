@@ -9,7 +9,7 @@ object ZapState {
     /** No relanzar ZapTV al volver a la home de Orange hasta este instante (elapsedRealtime). */
     @Volatile var suppressUntil = 0L
     @Volatile var lastLaunch = 0L
-    /** Orange muestra el reproductor en directo (HerculesActivity). */
+    /** Orange muestra el reproductor en directo (HerculesActivity en el Infinity, KaonActivity en el KAON). */
     @Volatile var inLive = false
     /** Pantallas de ZapTV visibles (contador: al pasar de una a otra no parpadea a false). */
     @Volatile private var frontCount = 0

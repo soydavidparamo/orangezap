@@ -53,7 +53,8 @@ object V092 {
     fun t(c: Context, s: String, figPx: Float, color: Int = TEXT, bold: Boolean = false, line: Float = 0f): TextView =
         Ui.text(c, s, figPx / 2f, color, bold).apply {
             includeFontPadding = false
-            if (line > 0f) setLineSpacing(0f, line)
+            // 0.9.3: interlineado exacto como en Figma (p. ej. 28 px al 130 % = 36,4 px por línea)
+            if (line > 0f) setLineHeight(Math.round(pxf(c, figPx * line)).coerceAtLeast(1))
         }
 
     fun pill(color: Int, stroke: Int = 0, strokePx: Int = 0) = Ui.rounded(color, Ui.PILL, stroke, strokePx)
@@ -96,7 +97,8 @@ class KeyHint(c: Context, key: String, action: String) : LinearLayout(c) {
         orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
         keyText.background = Ui.rounded(0, V092.pxf(c, 8f), 0x66FFFFFF, V092.px(c, 2f))
         keyText.setPadding(V092.px(c, 10f), V092.px(c, 2f), V092.px(c, 10f), V092.px(c, 2f))
-        addView(keyText)
+        keyText.gravity = Gravity.CENTER
+        addView(keyText, LayoutParams(-2, V092.px(c, 37f))) // 0.9.3: «Tecla» mide 37 px de alto en el Figma
         addView(actionText, LayoutParams(-2, -2).apply { leftMargin = V092.px(c, 10f) })
     }
     companion object {

@@ -35,11 +35,18 @@ class ZapGuideView(
     val favVersion = ChannelStore.favVersion
 
     init {
-        background = DitherGradient(intArrayOf(Color.TRANSPARENT, 0xCC000000.toInt(), 0xF2000000.toInt()))
+        // 0.9.3 (Figma 3.1 «ZapGuideView 0.9.2», 288-1068): bloque en x 96 · y 640 · 1728 px, sin degradado propio;
+        // cabecera «Canales» Bold 30 con las pistas a la derecha (100 px), hueco 24 px y la fila de tarjetas (y 764)
+        background = null
         clipChildren = false
         content.clipChildren = false
         content.clipToPadding = false
-        content.setPadding(context.dp(48), context.dp(72), context.dp(48), context.dp(16))
+        content.setPadding(V092.px(context, 96f), 0, V092.px(context, 96f), V092.px(context, 135f))
+        content.addView(LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            addView(V092.t(context, "Canales", 30f, V092.TEXT, true), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(KeyHint.row(context, 28f, "◀ ▶" to "Canal", "▼" to "Atajos", "OK" to "Ver", "Atrás" to "Cerrar"))
+        }, LinearLayout.LayoutParams(-1, V092.px(context, 100f)).apply { bottomMargin = V092.px(context, 24f - 28f) })
         addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         val all = ChannelStore.load(context)
         // favoritos primero (por número de canal) y después el resto por número; se rehace al cambiar los favoritos
@@ -48,12 +55,12 @@ class ZapGuideView(
         if (list.isEmpty()) {
             content.addView(Ui.text(context, "Sin canales todavía: abre Ajustes de ZapTV para cargarlos.", 16f, Ui.TEXT_DIM))
         } else {
-            val r = CardRow(context, list, showNumber = false, radiusDp = 10f, safeLeftPx = context.dp(48),
+            val r = CardRow(context, list, showNumber = false, radiusDp = 10f, safeLeftPx = V092.px(context, 96f), dotName = true,
                 onPick = { ch -> handler.removeCallbacks(autoHide); onZap(ch) },
                 actions = actions,
                 onFavChanged = { _, _ -> onFavoritesChanged() })
             content.addView(r, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                setMargins(-context.dp(48), 0, -context.dp(48), 0)
+                setMargins(-V092.px(context, 96f), 0, -V092.px(context, 96f), 0)
             })
             row = r
         }

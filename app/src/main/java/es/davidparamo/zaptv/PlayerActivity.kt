@@ -260,7 +260,8 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         liveShiftView = LiveShiftView(this)
         root.addView(liveShiftView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)) // 0.9.2.1: Figma 261-822 (zona segura 96/54 dentro)
         liveShiftView.goLive.onPress { goLive() }
-        liveShiftView.fromStart.onPress { channels.getOrNull(idx)?.let { ch -> (shiftProg ?: programAt(ch, liveWall())).let { seekToStart(it.startMs) } } }
+        liveShiftView.u7dPos = { banner.catchupPos?.invoke() }
+        liveShiftView.fromStart.onPress { if (u7d != null) { startCatchupAt(); return@onPress }; channels.getOrNull(idx)?.let { ch -> (shiftProg ?: programAt(ch, liveWall())).let { seekToStart(it.startMs) } } }
         root.addView(seekOsd, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(72) })
         // la pastilla de velocidad/posición nunca tapa la miniguía, la barra o el banner: se coloca por encima
         root.viewTreeObserver.addOnGlobalLayoutListener { liftOsd() }
@@ -870,6 +871,10 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         if (panel?.tag == TAG_NOT_INCLUDED && (k == KeyEvent.KEYCODE_CHANNEL_UP || k == KeyEvent.KEYCODE_CHANNEL_DOWN)) closePanel(animated = false)
         if (panel != null) return super.dispatchKeyEvent(event) // los paneles gestionan sus teclas (Atrás cierra)
         val p = pip
+        // 0.9.3 (Figma U 296-2128): una tecla dirigida al PiP (OK, Atrás, INFO/verde o cualquiera en modo control) vuelve
+        // a mostrar la cabecera y las pistas otros 10 s
+        val pipChrome = p?.chromeShown == true
+        if (p != null && down && event.repeatCount == 0 && (p.controlling || isOk(k) || k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_ESCAPE || k == KeyEvent.KEYCODE_INFO || k == KeyEvent.KEYCODE_PROG_GREEN)) p.wake()
         // 0.8.22: tras un OK largo (talla del PiP) el PiP se recrea fuera del modo control: su OK (repeticiones y
         // soltar) no debe llegar a nada más
         if (pipOkLong && isOk(k)) { if (!down) { pipOkLong = false; p?.let { setPipControl(true) } }; return true }
@@ -879,7 +884,9 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         if (banner.interactive) {
             banner.touch()
             when (k) {
-                KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE, KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_PROG_GREEN -> { if (!down) banner.back(); return true }
+                KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> { if (!down) banner.back(); return true }
+                // 0.9.3 (Figma I · 1.4): INFO abre y cierra la sinopsis completa dentro del banner («INFO Sinopsis breve»)
+                KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_PROG_GREEN -> { if (!down) banner.toggleSynopsis(); return true }
                 KeyEvent.KEYCODE_DPAD_UP -> { if (down && event.repeatCount == 0) banner.back(); return true }
                 KeyEvent.KEYCODE_DPAD_DOWN -> return true
             }
@@ -904,7 +911,8 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
                         okLongFired = true; pipOkLong = true
                         togglePipSize(); setPipControl(true)
                     } else if (!okLongFired) {
-                        if (u7d != null) showCatchupBar("OK") else openMenu()
+                        // 0.9.3: con la cabecera y las pistas del PiP a la vista, OK hace lo que dice la pista («OK Intercambiar»)
+                        if (pipChrome) swapPip() else if (u7d != null) u7dOk() else openMenu()
                     }
                     if (!down) pipOkLong = false
                 }
@@ -916,7 +924,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
                 else if (!okLongFired && event.eventTime - event.downTime >= V092.LONG_PRESS_MS) { okLongFired = true; swallowOk = true; ring.done(); openOptions() }
             } else if (!okLongFired) {
                 // 0.8.9b: en Últimos 7 días, OK enseña la barra del boceto (antes abría la miniguía del directo)
-                if (event.eventTime - event.downTime >= V092.LONG_PRESS_MS) { ring.done(); openOptions() } else { ring.cancel(); if (u7d != null) showCatchupBar("OK") else openMenu() }
+                if (event.eventTime - event.downTime >= V092.LONG_PRESS_MS) { ring.done(); openOptions() } else { ring.cancel(); if (u7d != null) u7dOk() else openMenu() }
             }
             return true
         }
@@ -929,6 +937,8 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             KeyEvent.KEYCODE_DPAD_DOWN -> {
                 // 0.9.2.1 (Figma 2.1): con la barra de pausa a la vista, ▼ = «Ir al directo» (botón principal)
                 if (k == KeyEvent.KEYCODE_DPAD_DOWN && liveShiftView.showing && shiftProg != null) { if (event.repeatCount == 0) goLive(); return true }
+                // 0.9.3 (Figma 3.5b): en Últimos 7 días con la barra a la vista, ▼ = «Desde el principio» (botón principal)
+                if (k == KeyEvent.KEYCODE_DPAD_DOWN && liveShiftView.showing && u7d != null) { if (event.repeatCount == 0) startCatchupAt(); return true }
                 if (event.repeatCount == 0) bannerButtons(); return true }
             KeyEvent.KEYCODE_DPAD_UP -> { if (event.repeatCount == 0) { if (u7d != null) showCatchupBar("arriba") else channels.getOrNull(idx)?.let { banner.show(it) } }; return true }
         }
@@ -1282,6 +1292,9 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
     }
 
     /** U7D: la barra del boceto acompaña al avance/retroceso y a la pausa (la pastilla de velocidad va encima). */
+    /** 0.9.3 (Figma 3.5b «OK Pausa»): con la barra de Últimos 7 días a la vista, OK pausa o reanuda; si no, la enseña. */
+    private fun u7dOk() { if (liveShiftView.showing) togglePause() else showCatchupBar("OK") }
+
     private fun showCatchupBar(why: String = "tecla") {
         if (u7d == null) { showLiveShiftBar(why); return }
         val ch = channels.getOrNull(idx) ?: return
@@ -1289,9 +1302,15 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         // 0.8.9b: en pausa o avance/retroceso la barra del boceto se queda fija; si no, 6 s
         val hold = if (trick != 0 || paused) 3_600_000L else 6_000L
         // 0.8.10: si el banner está a la vista pero SIN la barra (p. ej. el de canal), se vuelve a montar con ella
-        val poke = banner.catchupShowing
-        if (poke) { banner.pokeCatchup(); banner.keepFor(hold) } else banner.show(ch, hold)
-        if (!(poke && why == "tick")) Log.i(KEY, "barra U7D ${if (poke) "refresco" else "mostrar"} (${why}) hold=${hold / 1000}s trick=x$trick paused=$paused vis=${banner.visibility == View.VISIBLE} alpha=${"%.2f".format(Locale.US, banner.alpha)} barra=${banner.catchupShowing}")
+        // 0.9.3 (Figma 3.5b 289-1788): la reproducción de Últimos 7 días usa la barra de la pausa (LiveShiftView)
+        val cu = u7d!!
+        val pp = banner.catchupPos?.invoke()
+        val poke = liveShiftView.showing
+        if (banner.visibility == View.VISIBLE && why != "tick") banner.hideNow()
+        liveShiftView.bindU7d(ch.name, EpgStore.clean(cu.title), pp?.first ?: 0L, pp?.second ?: (cu.endMs - cu.startMs), trick, paused)
+        liveShiftView.showNow(); pillOverLiveShift(true)
+        if (trick == 0 && !paused) liveShiftView.hideAfter(hold)
+        if (!(poke && why == "tick")) Log.i(KEY, "barra U7D ${if (poke) "refresco" else "mostrar"} (${why}) hold=${hold / 1000}s trick=x$trick paused=$paused vis=${banner.visibility == View.VISIBLE} alpha=${"%.2f".format(Locale.US, banner.alpha)} barra=${liveShiftView.showing}")
     }
 
     private fun canShift() = if (ottMode) ottP?.seekable == true else tsAvailable
@@ -1485,17 +1504,16 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
 
     private fun openOptions() {
         val o = OptionsView(this)
+        // 0.9.3 (Figma 3.6 290-1490): Guía · Ficha · Pausa · Volver al directo · Audio · Subtítulos · PiP · Ajustes · Abrir Orange TV
         o.row(R.drawable.ic_guide, "Guía de programación") { closePanel(); openGrid() }
-        o.row(R.drawable.ic_info, "Ficha del programa", { "estrella, PiP, audio, subtítulos, desde el principio, grabar" }) { closePanel(); bannerButtons() }
+        o.row(R.drawable.ic_info, "Ficha del programa", { "Favorito, PiP, audio, subtítulos, grabar" }) { closePanel(); bannerButtons() }
         if (canShift()) {
             o.row(R.drawable.ic_pause, { if (paused) "Reanudar" else "Pausa" }) { togglePause() }
-            o.row(R.drawable.ic_rew, "Retroceder 30 s") { seekBy(-30_000) }
-            o.row(R.drawable.ic_ff, "Avanzar 30 s") { seekBy(30_000) }
-            o.row(R.drawable.ic_live, "Volver al directo", { if (paused || position().first > 3000) "en diferido" else "" }) { goLive() }
+            o.row(R.drawable.ic_live, "Volver al directo", { val b = position().first; if (b > 60_000) "Vas ${b / 60_000} min por detrás" else if (paused || b > 3000) "Vas menos de 1 min por detrás" else "" }) { goLive() }
         }
         o.row(R.drawable.ic_audio, "Audio", { audioLabel() }) { closePanel(); openTrackPicker(0) }
         o.row(R.drawable.ic_subs, "Subtítulos", { subsLabel() }) { closePanel(); openTrackPicker(1) }
-        o.row(R.drawable.ic_pip, "Imagen en imagen (PiP)", { pipChannel?.let { "${it.name}  ·  OK para cambiar de canal" } ?: "Elegir canal" }) { closePanel(); openPipPicker("opciones") }
+        o.row(R.drawable.ic_pip, "Imagen en imagen (PiP)", { pipChannel?.let { "${it.name} · OK para cambiar de canal" } ?: "Elegir canal" }) { closePanel(); openPipPicker("opciones") }
         if (pip != null) {
             o.row(R.drawable.ic_swap, "Intercambiar PiP ↔ principal", { pipChannel?.name ?: "" }) { closePanel(); swapPip() }
             o.row(R.drawable.ic_volume, "Sonido", { if (audioOnPip) "En el PiP" else "En la pantalla grande" }) { togglePipAudio() }
@@ -1503,9 +1521,8 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             o.row(R.drawable.ic_pip, "Tamaño del PiP", { if (Prefs.pipSmall(this)) "S (pequeño)  ·  OK para M" else "M (normal)  ·  OK para S" }) { closePanel(); togglePipSize() }
             o.row(R.drawable.ic_close, "Cerrar PiP") { closePanel(); stopPip(animated = true) }
         }
-        o.row(R.drawable.ic_home, "Inicio ZapTV") { closePanel(); openHome() }
+        o.row(R.drawable.ic_settings, "Ajustes de OrangeZap") { closePanel(); startActivity(Intent(this, SettingsActivity::class.java)) }
         o.row(R.drawable.ic_open, "Abrir Orange TV") { if (Zapper.openOrange(this)) finish() }
-        o.row(R.drawable.ic_settings, "Ajustes de ZapTV") { closePanel(); startActivity(Intent(this, SettingsActivity::class.java)) }
         sidePanel(o)
         o.focusFirst()
     }
@@ -1579,17 +1596,24 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         val audio = type == 0
         val o = OptionsView(this, if (audio) "Audio" else "Subtítulos")
         o.closeOnPick = true
+        // 0.9.3 (Figma 3.6b 290-1517): nota, filas con icono de tipo, la elegida con relleno y ✓, «OK Usar»
+        o.note("Pistas de este canal. La elegida lleva ✓.")
+        o.hints("Usar")
+        fun trackRow(label: String, isSel: Boolean, icon: Int, act: () -> Unit) {
+            val parts = label.split(" · ", limit = 2)
+            o.row(icon, { parts[0] }, { parts.getOrElse(1) { "" } }, { isSel }, act)
+        }
         val kindIcon = if (audio) R.drawable.ic_audio else R.drawable.ic_subs
         var focus = 0; var n = 0
         if (ottMode) {
             val o2 = ott
             val list = if (audio) o2.audioTracks() else o2.textTracks()
             val textOn = o2.textEnabled()
-            if (!audio) { o.row(if (!textOn) R.drawable.ic_check else R.drawable.ic_close, "Desactivados") { o2.disableText(); closePanel(); hint.show("Subtítulos desactivados") }; n++ }
+            if (!audio) { trackRow("Desactivados", !textOn, R.drawable.ic_close) { o2.disableText(); closePanel(); hint.show("Subtítulos desactivados") }; if (!textOn) focus = n; n++ }
             for (t in list) {
                 val sel = t.selected && (audio || textOn)
                 if (sel) focus = n
-                o.row(if (sel) R.drawable.ic_check else kindIcon, t.label) { o2.select(t); closePanel(); hint.show((if (audio) "Audio: " else "Subtítulos: ") + t.label) }
+                trackRow(t.label, sel, kindIcon) { o2.select(t); closePanel(); hint.show((if (audio) "Audio: " else "Subtítulos: ") + t.label) }
                 n++
             }
             if (list.isEmpty()) { o.row(R.drawable.ic_info, if (audio) "Este canal solo tiene una pista de audio" else "Este canal no emite subtítulos") { closePanel() }; n++ }
@@ -1597,12 +1621,12 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             val tt = if (audio) TvTrackInfo.TYPE_AUDIO else TvTrackInfo.TYPE_SUBTITLE
             val list = tv.getTracks(tt) ?: emptyList()
             val sel = tv.getSelectedTrack(tt)
-            if (!audio) { o.row(if (sel == null) R.drawable.ic_check else R.drawable.ic_close, "Desactivados") { tv.setCaptionEnabled(false); tv.selectTrack(tt, null); closePanel(); hint.show("Subtítulos desactivados") }; n++ }
+            if (!audio) { if (sel == null) focus = n; trackRow("Desactivados", sel == null, R.drawable.ic_close) { tv.setCaptionEnabled(false); tv.selectTrack(tt, null); closePanel(); hint.show("Subtítulos desactivados") }; n++ }
             list.forEachIndexed { i, t ->
                 val isSel = t.id == sel
                 if (isSel) focus = n
                 val label = tvTrackLabel(t, i + 1)
-                o.row(if (isSel) R.drawable.ic_check else kindIcon, label) {
+                trackRow(label, isSel, kindIcon) {
                     if (!audio) tv.setCaptionEnabled(true)
                     tv.selectTrack(tt, t.id); closePanel(); hint.show((if (audio) "Audio: " else "Subtítulos: ") + label)
                 }
@@ -1748,6 +1772,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             paused -> liveShiftView.setState("En pausa", R.drawable.ic_pause)
             else -> liveShiftView.setState("Reproduciendo", R.drawable.ic_play)
         }
+        liveShiftView.setTrick(trick)
         liveShiftView.bind(ch.lcn, ch.name, p.title, p.startMs, p.endMs, wall)
         liveShiftView.showNow(); pillOverLiveShift(true)
         if (why != "tick") Log.i(KEY, "diferido en directo: marco 28-933 + pastilla ($why) ${p.title} pos=${Ui.hm(wall)} trick=x$trick paused=$paused ott=$ottMode")
@@ -1877,10 +1902,11 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         if (!OrangeAccount.configured(this)) { Log.i(KEY, "Grabar sin cuenta ZapTV: aviso con acción"); accountNotice("Grabar requiere tu cuenta de Orange TV", "La sesión del decodificador sirve para ver, pausar y el PiP, pero no para grabar. Inicia sesión una vez en Ajustes de cuenta y podrás grabar desde el banner."); return } // 0.9.2 (M14)
         banner.setInteractive(false)
         val v = ConfirmView(this, "¿Grabar «${p.title}»?",
-            (ch.lcn?.let { "$it · " } ?: "") + ch.name + "  ·  ${Ui.hm(p.startMs)} – ${Ui.hm(p.endMs)}",
+            // 0.9.3 (Figma 6.6): «3 · Antena 3 HD  ·  hoy 15:55 – 17:00. Se guarda en tus grabaciones de Orange TV.»; foco inicial en Grabar
+            (ch.lcn?.let { "$it · " } ?: "") + ch.name + "  ·  " + CatchupStore.untilLabel(p.startMs) + " ${Ui.hm(p.startMs)} – ${Ui.hm(p.endMs)}. Se guarda en tus grabaciones de Orange TV.",
             "Grabar programa", R.drawable.ic_record,
             onYes = { closePanel(); doRecord(ch, p) },
-            onNo = { closePanel() })
+            onNo = { closePanel() }, focusYes = true)
         addPanel(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         v.enter()
     }
@@ -2215,6 +2241,9 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
                 val o = OptionsView(this, "Canal para PiP")
                 o.tag = PIP_PICKER
                 o.closeOnPick = true
+                // 0.9.3 (Figma 3.6c 290-1544): nota, icono de tele, número · nombre y el programa en emisión; «OK Ver en PiP»
+                o.note("Se verá en la esquina sobre ${channels.getOrNull(idx)?.name ?: "el canal principal"}. Atrás corto no cierra el PiP; Atrás largo sí.")
+                o.hints("Ver en PiP")
                 val shown = SystemClock.uptimeMillis()
                 fun pick(ch: Channel) {
                     // un OK que ya venía en cola al abrirse la lista no elige canal
@@ -2229,8 +2258,9 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
                 Log.i(PIP_TAG, "lista PiP: ${cands.size} canales (principal $cur), primeros ${cands.take(4).joinToString { "${it.lcn}:${it.id}" }}")
                 for (ch in cands) {
                     val known = info.isEmpty() || info.containsKey(ch.id)
-                    if (free(ch)) o.row(R.drawable.ic_pip, pipTitle(ch), { "Sin DRM" }) { pick(ch) }
-                    else o.row(R.drawable.ic_pip, pipTitle(ch), { if (known) "Con DRM" else "Solo IPTV · puede no admitir PiP" }) { pick(ch) }
+                    val prog = EpgStore.nowNext(this, ch.id).first?.title?.let { EpgStore.clean(it) }
+                    if (free(ch)) o.row(R.drawable.ic_tv, pipTitle(ch), { prog ?: "Sin DRM" }) { pick(ch) }
+                    else o.row(R.drawable.ic_tv, pipTitle(ch), { prog ?: if (known) "Con DRM" else "Solo IPTV · puede no admitir PiP" }) { pick(ch) }
                 }
                 if (cands.isEmpty()) o.row(R.drawable.ic_info, "No hay otros canales") { closePanel() }
                 sidePanel(o)

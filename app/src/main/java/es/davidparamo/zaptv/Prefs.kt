@@ -53,7 +53,7 @@ object Prefs {
     fun setTriggerKey(c: Context, v: Int) = sp(c).edit().putInt("triggerKey", v).apply()
 
     /** Esquina del PiP: 0 arriba-izq. · 1 arriba-der. (por defecto) · 2 abajo-izq. · 3 abajo-der. */
-    fun pipCorner(c: Context) = sp(c).getInt("pipCorner", 1)
+    fun pipCorner(c: Context) = sp(c).getInt("pipCorner", 3) // 0.9.3: Figma 6.2A, abajo a la derecha
     fun setPipCorner(c: Context, v: Int) = sp(c).edit().putInt("pipCorner", v).apply()
     /** Talla del PiP: false = M (320×180 dp), true = S (224×126 dp). */
     fun pipSmall(c: Context) = sp(c).getBoolean("pipSmall", false)

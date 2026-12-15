@@ -64,7 +64,8 @@ class ZapBarView(
     private var pillRow: LinearLayout? = null
     private val sectionTitle = V092.t(context, "", 30f, V092.TEXT, true)
     init {
-        background = DitherGradient(intArrayOf(Color.TRANSPARENT, 0xD8000000.toInt(), 0xD8000000.toInt(), 0xF805060A.toInt()))
+        // 0.9.3 (Figma 1.1, 257-521): sin velo propio; el bloque va sobre el vídeo (x 96 · y 516 · 1728×510)
+        background = null
         content.setPadding(context.dp(SAFE_DP), context.dp(topPadDp), context.dp(SAFE_DP), V092.px(context, V092.SAFE_Y)) // 0.9.2.1: zona segura 96/54
         addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         isFocusable = false
@@ -92,12 +93,13 @@ class ZapBarView(
         content.addView(LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(android.widget.ImageView(c).apply { setImageResource(R.drawable.ic_orangezap_mark) }, LinearLayout.LayoutParams(V092.px(c, 58f), V092.px(c, 58f)))
-            addView(Ui.spacer(c, V092.px(c, 22f), 1))
-            addView(V092.t(c, "OrangeZap", 52f, Ui.TEXT, true))
+            // 0.9.3 (Figma 1.1 corregido): marca 40×40 px, 20 px, «OrangeZap» Bold 32 px
+            addView(android.widget.ImageView(c).apply { setImageResource(R.drawable.ic_orangezap_mark) }, LinearLayout.LayoutParams(V092.px(c, 40f), V092.px(c, 40f)))
+            addView(Ui.spacer(c, V092.px(c, 20f), 1))
+            addView(V092.t(c, "OrangeZap", 32f, Ui.TEXT, true))
             addView(View(c), LinearLayout.LayoutParams(0, 1, 1f))
             if (statusLine != null || !Zapper.orangeInstalled(c)) addView(V092.t(c, hint, 24f, V092.DIM))
-            else addView(KeyHint.row(c, 16f, "◀ ▶" to "Elegir", "OK" to (if (onBack != null) "Abrir" else "Cambiar"), "Atrás" to (if (onBack != null) "Salir" else "Cerrar"))) // B42 (David 23:18): en el inicio, Atrás sale
+            else addView(KeyHint.row(c, 16f, "◀ ▶" to "Elegir", "OK" to "Cambiar", "Atrás" to (if (onBack != null) "Salir" else "Cerrar"))) // B42 (David 23:18): en el inicio, Atrás sale
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V092.px(c, 100f)))
         content.addView(Ui.spacer(c, 1, V092.px(c, 24f) - c.dp(8)))
 
@@ -126,7 +128,7 @@ class ZapBarView(
             // 0.9.2.1 (Figma v092/Chip): solo texto Bold 28 px, relleno 28 px a los lados y 12/8 px arriba/abajo, indicador
             // naranja 40×5 px bajo el texto si está seleccionada; 16 px entre pestañas
             val p = Ui.Pill(c, t.label).apply {
-                minHeight = V092.px(c, 64f); minimumHeight = V092.px(c, 64f)
+                minHeight = V092.px(c, 65f); minimumHeight = V092.px(c, 65f) // 0.9.3: v092/Chip 65 px
                 setPadding(V092.px(c, 28f), V092.px(c, 12f), V092.px(c, 28f), V092.px(c, 8f + 11f))
                 setTextColor(V092.W80)
             }
@@ -152,7 +154,7 @@ class ZapBarView(
         (rowHost.parent as? android.view.ViewGroup)?.removeView(rowHost)
         rowHost.removeAllViews()
         content.addView(rowHost, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            setMargins(-c.dp(SAFE_DP), 0, -c.dp(SAFE_DP), c.dp(6)) // a todo el ancho: 8 tarjetas + parte de la 9.ª
+            setMargins(-c.dp(SAFE_DP), V092.px(c, 12f), -c.dp(SAFE_DP), V092.px(c, 33f)) // 0.9.3: tarjetas en y 812, bloque hasta y 1026
         })
         val start = if (curTab != ' ' && tabs.any { it.key == curTab }) curTab else if (ChannelStore.recents(c).isNotEmpty()) 'R' else 'F'
         curTab = ' '
@@ -201,7 +203,7 @@ class ZapBarView(
             onFocusIdx = { i -> savedSection = key; savedIdx = i },
             actions = actions,
             onFavChanged = { _, _ -> post { refreshFavorites(key) } },
-            rightEntersButtons = false)
+            rightEntersButtons = false, fichaWidthFigPx = 420f, liveFicha = true)
     }
 
     private fun tabPill(key: Char): Ui.Pill? = tabPills.firstOrNull { it.first.key == key }?.second

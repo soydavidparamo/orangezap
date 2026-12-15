@@ -29,6 +29,22 @@ class Curtain(c: Context) : FrameLayout(c) {
     private val name = Ui.text(c, "", 22f, Ui.TEXT, true).apply { gravity = Gravity.CENTER; visibility = GONE }
     // 0.8.22: barra indeterminada + "Cargando…" en una vista común (LoadingBar), compartida con el reproductor VOD
     private val loaderBox = LoadingBar(c)
+    // 0.9.3 (Figma 6.3 297-2017): cortina de cambio de canal = marca OrangeZap (60 px) · 24 · «3 · Antena 3 HD» (Bold 28
+    // naranja) · 20 · programa (Bold 44) · 20 · horario (Bold 28 blanco 80 %), centrado
+    private val chLine = V092.t(c, "", 28f, V092.ACCENT, true).apply { gravity = Gravity.CENTER }
+    private val progLine = V092.t(c, "", 44f, V092.TEXT, true).apply { gravity = Gravity.CENTER; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+    private val timeLine = V092.t(c, "", 28f, V092.W80, true, 1.2f).apply { gravity = Gravity.CENTER }
+    private val chCol = android.widget.LinearLayout(c).apply {
+        orientation = android.widget.LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; visibility = GONE
+        addView(android.widget.LinearLayout(c).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            addView(View(c).apply { background = c.getDrawable(R.drawable.ic_orangezap_mark) }, android.widget.LinearLayout.LayoutParams(V092.px(c, 60f), V092.px(c, 60f)))
+            addView(V092.t(c, "OrangeZap", 50f, V092.TEXT, true), android.widget.LinearLayout.LayoutParams(-2, -2).apply { leftMargin = V092.px(c, 27f) })
+        }, android.widget.LinearLayout.LayoutParams(-2, V092.px(c, 60f)))
+        addView(chLine, android.widget.LinearLayout.LayoutParams(-2, -2).apply { topMargin = V092.px(c, 20f + 24f + 20f) })
+        addView(progLine, android.widget.LinearLayout.LayoutParams(-2, -2).apply { topMargin = V092.px(c, 20f) })
+        addView(timeLine, android.widget.LinearLayout.LayoutParams(-2, -2).apply { topMargin = V092.px(c, 20f) })
+    }
     private val track get() = loaderBox.track
     private val label get() = loaderBox.label
     private var token = 0
@@ -43,6 +59,7 @@ class Curtain(c: Context) : FrameLayout(c) {
         addView(mark, LayoutParams(c.dp(72), c.dp(72), Gravity.CENTER))
         addView(logo, LayoutParams(c.dp(200), c.dp(96), Gravity.CENTER))
         addView(name, LayoutParams(c.dp(420), LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        addView(chCol, LayoutParams(V092.px(c, 1000f), LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply { topMargin = V092.px(c, 380f) })
         addView(loaderBox, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply { topMargin = c.dp(120) })
     }
 
@@ -51,7 +68,7 @@ class Curtain(c: Context) : FrameLayout(c) {
         token++
         revealed = false
         animate().cancel(); alpha = 1f; visibility = VISIBLE
-        mark.visibility = VISIBLE; mark.alpha = 1f; logo.visibility = GONE; name.visibility = GONE
+        mark.visibility = VISIBLE; mark.alpha = 1f; logo.visibility = GONE; name.visibility = GONE; chCol.visibility = GONE
         label.text = "Cargando…"
         loaderBox.alpha = 1f; loaderBox.visibility = VISIBLE; sweepOn()
     }
@@ -65,14 +82,15 @@ class Curtain(c: Context) : FrameLayout(c) {
         animate().cancel(); visibility = VISIBLE
         if (!wasVisible) { alpha = 0f; animate().alpha(1f).setStartDelay(0).setDuration(140).setInterpolator(Ui.DECEL).start() } else alpha = 1f
         // la marca deja paso al canal con un fundido cruzado corto
-        if (mark.visibility == VISIBLE) mark.animate().alpha(0f).setStartDelay(0).setDuration(140).withEndAction { mark.visibility = GONE }.start()
-        name.text = ch.name
-        crossIn(name)
-        logo.visibility = GONE
-        ImageCache.get(context, ChannelStore.resolveImage(context, ch.logo), Ui.LOGO_PX) { b ->
-            if (t != token || b == null) return@get
-            logo.setImageBitmap(b); name.visibility = GONE; crossIn(logo)
-        }
+        mark.animate().cancel(); mark.visibility = GONE // 0.9.3: la marca ya va en la cabecera de la cortina (Figma 6.3)
+        chLine.text = (ch.lcn?.let { "$it · " } ?: "") + ch.name
+        val p = try { EpgStore.nowNext(context, ch.id).first } catch (_: Exception) { null }
+        progLine.text = p?.title?.let { EpgStore.clean(it) } ?: ""
+        progLine.visibility = if (p == null) GONE else VISIBLE
+        timeLine.text = p?.let { Ui.hm(it.startMs) + " – " + Ui.hm(it.endMs) } ?: ""
+        timeLine.visibility = if (p == null) GONE else VISIBLE
+        name.visibility = GONE; logo.visibility = GONE
+        if (t > 0) crossIn(chCol)
         if (!wasVisible || loaderBox.visibility != VISIBLE) {
             loaderBox.visibility = INVISIBLE; loaderBox.stop()
             postDelayed(showLoader, 600)

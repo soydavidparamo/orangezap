@@ -48,9 +48,17 @@ class GuideView(
     private var chIdx = channels.indexOfFirst { it.id == start?.id }.coerceAtLeast(0)
     private val channel get() = channels[chIdx]
     private val cache = HashMap<String, List<EpgDetails.Detail>>()
-    private val list = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false; setPadding(c.dp(10), c.dp(22), c.dp(10), c.dp(16)) }
+    private val list = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false; setPadding(c.dp(10), 0, c.dp(10), c.dp(16)) } // 0.9.3: primera fila en y ≈ 306 (Figma 3.3)
     private val scroller = ScrollView(c).apply { isVerticalScrollBarEnabled = false; isSmoothScrollingEnabled = true; clipToPadding = false; clipChildren = true; overScrollMode = OVER_SCROLL_NEVER }
-    private val skeleton = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(c.dp(10), c.dp(22), c.dp(10), 0) }
+    private val skeleton = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(c.dp(10), V092.px(c, 12f), c.dp(10), 0) } // Figma 3.4: primera fila esqueleto en y = 320
+    // Figma 3.4: esqueleto de la ficha (título 520×40, horario 380×28, sinopsis 760×112) y sin botones mientras carga
+    private val dSkel by lazy { LinearLayout(c).apply {
+        orientation = LinearLayout.VERTICAL; visibility = GONE
+        addView(View(c).apply { background = Ui.rounded(0x1AFFFFFF, V092.pxf(c, 12f)) }, LinearLayout.LayoutParams(V092.px(c, 520f), V092.px(c, 40f)).apply { topMargin = V092.px(c, 24f) })
+        addView(View(c).apply { background = Ui.rounded(0x1AFFFFFF, V092.pxf(c, 10f)) }, LinearLayout.LayoutParams(V092.px(c, 380f), V092.px(c, 28f)).apply { topMargin = V092.px(c, 16f) })
+        addView(View(c).apply { background = Ui.rounded(0x1AFFFFFF, V092.pxf(c, 16f)) }, LinearLayout.LayoutParams(V092.px(c, 760f), V092.px(c, 112f)).apply { topMargin = V092.px(c, 24f) })
+    } }
+    private var btnBox: View? = null
     private var pulse: android.animation.ValueAnimator? = null
     private val empty = Ui.text(c, "", 16f, Ui.TEXT_DIM).apply { gravity = Gravity.CENTER }
     // cabecera: canal (enfocable para cambiarlo con IZQ./DER.)
@@ -61,6 +69,16 @@ class GuideView(
     private val logoBox = FrameLayout(c)
     private val chName = Ui.text(c, "", 24f, Ui.TEXT, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
     private val chHint = Ui.text(c, "", 12f, Ui.TEXT_DIM, true)
+    private val guiaLbl = Ui.text(c, "Guía", 13f, Ui.TEXT_DIM, true)
+    // 0.9.3 (Figma 3.2/3.3/3.4): las pistas cambian según el foco (programa, programa ya emitido, cabecera de canal)
+    private val hintNormal by lazy { KeyHint.row(c, 28f, "OK" to "Ver", "◀ ▶" to "Día", "INFO" to "Acciones") }
+    private val hintPast by lazy { KeyHint.row(c, 28f, "OK" to "Ver en 7 días", "◀ ▶" to "Día", "INFO" to "Acciones").apply { visibility = View.INVISIBLE } }
+    private val hintHead by lazy { KeyHint.row(c, 28f, "OK" to "Ver canal", "◀ ▶" to "Canal", "▼" to "Programas").apply { visibility = View.INVISIBLE } }
+    private fun showHints(which: Int) {
+        hintNormal.visibility = if (which == 0) View.VISIBLE else View.INVISIBLE
+        hintPast.visibility = if (which == 1) View.VISIBLE else View.INVISIBLE
+        hintHead.visibility = if (which == 2) View.VISIBLE else View.INVISIBLE
+    }
     // ficha
     private val dImage = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0x22FFFFFF) }
     private val dTitle = Ui.text(c, "", 20f, Ui.TEXT, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
@@ -129,6 +147,12 @@ class GuideView(
         }
     }
 
+    /** « dic» cuando la etiqueta es un día concreto («el mié 2»); vacío para «hoy»/«mañana». */
+    private fun monthOf(t: Long): String {
+        val l = CatchupStore.untilLabel(t)
+        return if (l.startsWith("el ")) " " + java.text.SimpleDateFormat("MMM", java.util.Locale("es", "ES")).format(java.util.Date(t)).replace(".", "") else ""
+    }
+
     private fun subtitle(d: EpgDetails.Detail): String {
         val m = Regex("\\s+-\\s+T(\\d+),\\s*E(\\d+):?\\s*(.*)$").find(d.title) ?: return ""
         val ep = m.groupValues[3].trim()
@@ -145,23 +169,33 @@ class GuideView(
         chBox.addView(logoBox, LinearLayout.LayoutParams(c.dp(88), c.dp(50)))
         chBox.addView(LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
-            addView(Ui.text(c, "Guía", 13f, Ui.TEXT_DIM, true))
+            addView(guiaLbl)
             addView(chName, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(2) })
             addView(chHint, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(2) })
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = c.dp(14) })
         chBox.setOnFocusChangeListener { _, f ->
-            chBox.background = Ui.rounded(if (f) 0x26FFFFFF else 0x00000000, c.dpf(14f))
+            // 0.9.3 (Figma 3.4): cabecera enfocada = blanca, texto negro y secundarios #3A3D4A
+            chBox.background = Ui.rounded(if (f) Color.WHITE else 0x00000000, c.dpf(14f))
+            chName.setTextColor(if (f) Color.BLACK else Ui.TEXT)
+            guiaLbl.setTextColor(if (f) 0xFF3A3D4A.toInt() else Ui.TEXT_DIM); chHint.setTextColor(if (f) 0xFF3A3D4A.toInt() else Ui.TEXT_DIM)
+            if (f) showHints(2) else showHints(if (sel?.kind == Kind.PAST && sel?.ok == true) 1 else 0)
         }
         chHint.text = "◀ ▶ cambiar de canal" // 0.9.2.1: Figma 3.2
         val head = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; clipChildren = false
-            addView(chBox, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = -c.dp(8) })
+            // 0.9.3 (Figma 3.3/3.4): la cabecera de canal se ajusta a su contenido (612/574 px), en x = 96
+            addView(chBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(View(c), LinearLayout.LayoutParams(0, 1, 1f))
             // 0.9.2.1 (Figma 3.2 «Pistas (vocabulario único)»): OK Ver · ◀ ▶ Día · INFO Acciones (hueco 28 px) y la nota de días
             addView(LinearLayout(c).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.END
-                addView(KeyHint.row(c, 28f, "OK" to "Ver", "◀ ▶" to "Día", "INFO" to "Acciones"), LinearLayout.LayoutParams(-2, -2))
-                addView(V092.t(c, "Últimos 7 días ◀  ·  Próximos días ▶", 24f, V092.DIM, false, 1.2f), LinearLayout.LayoutParams(-2, -2).apply { topMargin = V092.px(c, 22f) })
-            })
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.TOP; topMargin = V092.px(c, 78f) } // tecla en y = 126
+                addView(FrameLayout(c).apply {
+                    addView(hintNormal, FrameLayout.LayoutParams(-2, -2, Gravity.END))
+                    addView(hintPast, FrameLayout.LayoutParams(-2, -2, Gravity.END))
+                    addView(hintHead, FrameLayout.LayoutParams(-2, -2, Gravity.END))
+                }, LinearLayout.LayoutParams(-2, -2))
+            }, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.TOP; topMargin = V092.px(c, 78f) })
         }
         val header = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false
@@ -172,9 +206,14 @@ class GuideView(
         // vertical), compensados con márgenes negativos
         val dayScroll = android.widget.HorizontalScrollView(c).apply {
             isHorizontalScrollBarEnabled = false; overScrollMode = OVER_SCROLL_NEVER; clipToPadding = true; isSmoothScrollingEnabled = true
-            isHorizontalFadingEdgeEnabled = false; addView(dayRow)
+            isHorizontalFadingEdgeEnabled = false; clipChildren = true; addView(dayRow)
         }
-        header.addView(dayScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(4) - c.dp(4); bottomMargin = -c.dp(4); leftMargin = -c.dp(8) })
+        // 0.9.3 (Figma 3.3 «Días»): fila recortada a 1089 px (x 96…1185) con Hoy centrado; la nota de días a la derecha, en y = 216
+        header.addView(FrameLayout(c).apply {
+            clipChildren = false
+            addView(dayScroll, FrameLayout.LayoutParams(V092.px(c, 1089f + 16f), -2).apply { leftMargin = -V092.px(c, 16f) })
+            addView(V092.t(c, "Últimos 7 días ◀  ·  Próximos días ▶", 24f, V092.DIM, false, 1.2f), FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.TOP).apply { topMargin = V092.px(c, 40f) })
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = -V092.px(c, 22f) })
         col.addView(header, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         // cuerpo: lista + ficha
         scroller.addView(list)
@@ -189,7 +228,7 @@ class GuideView(
                 intArrayOf(0xFF080A10.toInt(), 0xF0080A10.toInt(), 0xC8080A10.toInt(), 0x8C080A10.toInt(), 0x48080A10, 0x18080A10, 0x00080A10)).apply { setDither(true) }
         }, LayoutParams(LayoutParams.MATCH_PARENT, c.dp(28), Gravity.TOP))
         for (i in 0 until 7) skeleton.addView(View(c).apply { background = Ui.rounded(0x1AFFFFFF, c.dpf(14f)) },
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, c.dp(56)).apply { topMargin = c.dp(6) })
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V092.px(c, 112f)).apply { topMargin = V092.px(c, 12f) })
         Ui.clipRound(dImage, 12f)
         // ficha: la foto es más pequeña que en Últimos 7 días (256×144 en vez de 400×225) para que los botones quepan
         // debajo de la sinopsis, como en la guía anterior
@@ -201,7 +240,7 @@ class GuideView(
             val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, V092.px(c, 64f)).apply { if (i > 0) leftMargin = V092.px(c, 20f) }
             // audio y subtítulos: insignia «ES»/«EN»… como texto del botón (se ensanchan); resto solo icono 64×64
             if (b === bAudio || b === bSubs) { b.setPadding(V092.px(c, 16f), 0, V092.px(c, 20f), 0); b.minimumWidth = V092.px(c, 64f) }
-            else if (b !== bMain && b !== bRecord) { b.setPadding(V092.px(c, 16f), 0, V092.px(c, 16f), 0); lp.width = V092.px(c, 64f) }
+            else if (b !== bMain && b !== bRecord) { b.setPadding(V092.px(c, 28f), 0, V092.px(c, 32f), 0); lp.width = V092.px(c, 92f) } // Figma 3.3: solo icono 92×64
             else if (b === bRecord) b.setPadding(V092.px(c, 16f), 0, V092.px(c, 16f), 0)
             btns.addView(b, lp)
         }
@@ -216,19 +255,21 @@ class GuideView(
             orientation = LinearLayout.VERTICAL; clipChildren = true; clipToPadding = true
             setPadding(V092.px(c, 16f), 0, 0, 0)
             addView(dImage, LinearLayout.LayoutParams(c.dp(256), c.dp(144)))
+            addView(dSkel, LinearLayout.LayoutParams(-2, -2))
             addView(dTitle, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(12) })
             addView(dSub, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(3) })
             addView(dMeta, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(6) })
             addView(dState, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(3) })
             addView(descBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = V092.px(c, 16f) })
-            addView(btnScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = V092.px(c, 16f - 12f); leftMargin = -V092.px(c, 16f) })
+            addView(btnScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = V092.px(c, 8f - 12f); leftMargin = -V092.px(c, 16f) }) // Figma: 8 px tras la sinopsis
         }
+        btnBox = btnScroll
         val body = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL; clipChildren = false
-            addView(listBox, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply { leftMargin = -c.dp(10) })
-            addView(detail, LinearLayout.LayoutParams(V092.px(c, 760f + 16f), LinearLayout.LayoutParams.MATCH_PARENT).apply { leftMargin = V092.px(c, 56f - 16f) })
+            addView(listBox, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+            addView(detail, LinearLayout.LayoutParams(V092.px(c, 760f + 16f), LinearLayout.LayoutParams.MATCH_PARENT).apply { leftMargin = V092.px(c, 20f) }) // lista 932 px (filas 116…1008), ficha en x 1064
         }
-        col.addView(body, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = c.dp(6) })
+        col.addView(body, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = V092.px(c, 7f) }) // lista e imagen en y = 296
         addView(col, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         // botones
         bMain.onPress { sel?.let { pick(it) } }
@@ -249,6 +290,7 @@ class GuideView(
         while (fwd < 7 && epgEnd >= CatchupStore.dayStart(-(fwd + 1))) fwd++
         setDays(fwd)
         dayIdx = past
+        markDay(instant = true) // 0.9.3: Hoy marcado y centrado desde el principio
         bindChannel()
         clearDetail()
         EpgDetails.lastDay(c) { n -> if (n > offs.last()) setDays(n) }
@@ -263,15 +305,16 @@ class GuideView(
             val prev = p.onFocusChangeListener
             p.setOnFocusChangeListener { v, f -> prev?.onFocusChange(v, f); if (f && !quiet && i != dayIdx) { dayIdx = i; markDay(); ui.removeCallbacks(pendingDay); ui.postDelayed(pendingDay, 220) } }
             dayPills += p
-            dayRow.addView(p, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, c.dp(36)).apply { if (i > 0) leftMargin = c.dp(10) })
+            p.setPadding(V092.px(c, 28f), 0, V092.px(c, 28f), 0) // Figma v092/Chip: 28 px a los lados
+            dayRow.addView(p, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, V092.px(c, 65f)).apply { if (i > 0) leftMargin = V092.px(c, 16f) }) // Figma v092/Chip 65 px, hueco 16
         }
         markDay()
     }
 
-    private fun markDay() {
+    private fun markDay(instant: Boolean = false) {
         dayPills.forEachIndexed { i, p -> p.setActive(0, null); p.selectedTab = i == dayIdx } // 0.9.2 (#10): día seleccionado = relleno + barra naranja
         // 0.9.2.1 (Figma 3.2 «Hoy centrado», B38): el día elegido queda centrado en la fila; los extremos asoman (peek)
-        dayPills.getOrNull(dayIdx)?.let { p -> (dayRow.parent as? android.widget.HorizontalScrollView)?.let { sv -> sv.post { sv.smoothScrollTo((p.left + p.width / 2 - sv.width / 2).coerceAtLeast(0), 0) } } }
+        dayPills.getOrNull(dayIdx)?.let { p -> (dayRow.parent as? android.widget.HorizontalScrollView)?.let { sv -> sv.post { (if (instant) sv::scrollTo else sv::smoothScrollTo)((p.left + p.width / 2 - sv.width / 2).coerceAtLeast(0), 0) } } }
     }
 
     private fun bindChannel() {
@@ -340,6 +383,8 @@ class GuideView(
 
     private fun showSkeleton(on: Boolean) {
         pulse?.cancel(); pulse = null
+        dSkel.visibility = if (on) VISIBLE else GONE
+        btnBox?.visibility = if (on) INVISIBLE else VISIBLE
         if (on) {
             empty.visibility = GONE
             skeleton.visibility = VISIBLE
@@ -411,7 +456,7 @@ class GuideView(
             Kind.AIRING -> "En emisión · OK para verlo en directo"
             Kind.FUTURE -> "Se emite ${CatchupStore.untilLabel(d.start)} a las ${Ui.hm(d.start)}"
             Kind.PAST -> when {
-                r.ok -> "Disponible en Últimos 7 días hasta ${CatchupStore.untilLabel(until)} a las ${Ui.hm(until)}"
+                r.ok -> "Ya emitido · en Últimos 7 días hasta ${CatchupStore.untilLabel(until)}${monthOf(until)}, ${Ui.hm(until)}" // Figma 3.3
                 !OrangeSession.available(c) -> "Para verlo, inicia sesión de Orange TV en Ajustes"
                 d.pid == null -> "Orange no da el id de este programa: no se puede reproducir"
                 d.flags == 0 -> "Orange no ofrece este programa en Últimos 7 días"
@@ -425,8 +470,8 @@ class GuideView(
         val p = CatchupStore.toProgram(d)
         val act = actions
         when (r.kind) {
-            Kind.PAST -> { bMain.setLabel("Ver"); bMain.visibility = VISIBLE; bMain.enabledAction = r.ok }
-            Kind.AIRING -> { bMain.setLabel("Directo"); bMain.visibility = VISIBLE; bMain.enabledAction = true }
+            Kind.PAST -> { bMain.setLabel("Ver en Últimos 7 días"); bMain.setIconRes(R.drawable.ic_history); bMain.visibility = VISIBLE; bMain.enabledAction = r.ok } // Figma 3.3
+            Kind.AIRING -> { bMain.setLabel("Directo"); bMain.setIconRes(R.drawable.ic_play); bMain.visibility = VISIBLE; bMain.enabledAction = true }
             Kind.FUTURE -> bMain.visibility = GONE
         }
         bRestart.visibility = if (act != null && r.kind == Kind.AIRING) VISIBLE else GONE
@@ -435,6 +480,7 @@ class GuideView(
         bRecord.enabledAction = act != null && r.kind != Kind.PAST // 0.9.1.2: sin cuenta, el aviso sale al pulsar
         bRecord.requiresAccount = !OrangeAccount.configured(c) // B44/M14: chip «Requiere cuenta» (negro 80 % con candado) como en el Figma
         if (!inButtons) buttons.forEach { it.isFocusable = false }
+        if (!chBox.isFocused) showHints(if (r.kind == Kind.PAST && r.ok) 1 else 0)
         val t = android.os.SystemClock.uptimeMillis()
         val parts = listOf(dTitle, dSub, dMeta, dState, descBox) // B44: se anima la caja; la sinopsis la mueve solo VScrollBox
         if (t - lastSelAt > 140) Ui.stagger(parts, dxDp = 8f, dyDp = 0f, stepMs = 20, ms = 140) else Ui.settle(parts)

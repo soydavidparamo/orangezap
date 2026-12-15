@@ -24,6 +24,9 @@ object KaonOrangeCheck {
     private const val ACTION = "com.kaon.action.IOrangeCheckService"
     private const val PKG = "com.kaon.orangecheckservice"
     private const val BIND_TIMEOUT_MS = 8_000L
+    /** 0.9.3 (B46): getCurrentCookie() no tiene timeout en el servicio; justo tras arrancar se queda esperando al login del deco. */
+    const val COOKIE_TIMEOUT_MS = 60_000L
+    private val cookieExec = java.util.concurrent.Executors.newCachedThreadPool { r -> Thread(r, "zaptv-kaon-cookie").apply { isDaemon = true } }
 
     /** Bases BCG candidatas (Suricata STB primero; PC API como respaldo). */
     private val BCG_BASES = listOf(
@@ -95,7 +98,10 @@ object KaonOrangeCheck {
             }
             val svc = holder.get() ?: throw OrangeException("KAON: binder nulo")
             val serial = svc.getSerialNumber()?.trim().orEmpty()
-            val identity = svc.getCurrentCookie()?.trim().orEmpty()
+            val fut = cookieExec.submit<String?> { svc.getCurrentCookie() }
+            val identity = try { fut.get(COOKIE_TIMEOUT_MS, TimeUnit.MILLISECONDS)?.trim().orEmpty() }
+                catch (_: java.util.concurrent.TimeoutException) { fut.cancel(true); throw OrangeException("KAON: la cookie del deco no llega (timeout " + (COOKIE_TIMEOUT_MS / 1000) + " s)") }
+                catch (e: java.util.concurrent.ExecutionException) { throw OrangeException("KAON: getCurrentCookie falló (" + (e.cause?.javaClass?.simpleName ?: "?") + ")") }
             Log.i(TAG, "sesión deco: serial=" + shape(serial) + " cookie=" + shape(identity))
             if (serial.isEmpty()) throw OrangeException("KAON: serial vacío")
             if (identity.isEmpty()) throw OrangeException("KAON: cookie de sesión vacía (¿deco sin login?)")

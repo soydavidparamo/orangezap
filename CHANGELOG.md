@@ -1,5 +1,22 @@
 # OrangeZap · CHANGELOG
 
+## 0.9.3 (versionCode 49) — 15 dic 2026 · branch v092 · SIN instalar
+versionName 0.9.2.1 → 0.9.3; versionCode 48 → 49. Interfaz de la página Figma «Propuesta 0.9.2» (secciones A–V y 0b) con las medidas de los nodos (1 px Figma = 0,5 dp). Renders Paparazzi comparados pantalla por pantalla en /workspace/orangezap-notes/0.9.3-compare/.
+- **Arranque (B46, opción a):** puerta de accesibilidad: OrangeZap solo arranca/se ofrece con el servicio de accesibilidad activo; sin él, aviso que lleva a activarlo.
+- **PiP:** cabecera y pistas se ocultan a los 10 s; cualquier tecla las vuelve a mostrar. Atrás corto no cierra el PiP; Atrás largo sí.
+- **INFO / sinopsis:** las sinopsis largas (Guía, VOD) se desplazan en vertical despacio (pausa 2 s, 12 dp/s), sin «…». La descripción del banner es un ticker de una línea sin «…».
+- **Pistas de tecla:** J (banner) y Pausa (OK Reanudar · Atrás Ir al directo) según el Figma; Inicio con «Atrás Salir».
+- **Miniguía e Inicio** ajustados al Figma (pestañas, fila, cabecera).
+- **Guía 3.3 / 3.4:** estado «Ya emitido · en Últimos 7 días hasta …» con «Ver en Últimos 7 días»; cabecera de canal enfocable (fondo blanco) con pistas «OK Ver canal · ◀ ▶ Canal · ▼ Programas»; píldoras de día de 65 px y nota «Últimos 7 días ◀ · Próximos días ▶»; esqueleto de carga de la ficha.
+- **Últimos 7 días 3.5 / 3.5b:** cabecera, píldoras y ficha con las medidas de la Guía, botones «Reproducir» y favorito; la reproducción U7D usa la barra de Pausa (LiveShiftView): OK = Pausa, ◀ ▶ −/+ 10 s, ▼ = Desde el principio, «Volver al directo».
+- **Opciones 3.6:** panel nuevo (filas 616×100, radio 20, foco blanco sin escala, nota y pistas). Quitados «Retroceder/Avanzar 30 s» e «Inicio ZapTV». Selectores de Audio/Subtítulos («La elegida lleva ✓») y Canal para PiP con el programa actual.
+- **Ajustes 3.7:** pantalla en dos columnas (840 px, ◀ ▶ cambia de columna), interruptores 72×40, Reloj (izquierda → centro → no), grupo «Avanzado» (tecla de OrangeZap, permisos). Quitados la lista de favoritos, la tecla extra y la línea Widevine.
+- **Cuenta 3.8:** formulario 1000 px, campos 80 px con anillo blanco, tarjeta de estado a la derecha; OK largo/INFO = detalles técnicos. Solo se registran las longitudes de las credenciales.
+- **6.3 Cortina de cambio de canal:** marca OrangeZap 60 px, «N · Canal» Bold 28 naranja, programa Bold 44, horario Bold 28 blanco 80 %.
+- **6.6 Confirmar grabación:** tarjeta 1100 px (borde blanco 20 %, radio 24), velo 60 %, «… Se guarda en tus grabaciones de Orange TV.», foco inicial en «Grabar programa».
+- **Interlineado exacto:** V092.t fija el alto de línea del Figma (setLineHeight).
+- Pendiente: Q 4.1–4.3, R 4.4, S 4.5/4.6, T 5.1/5.2 (VOD) siguen con la maqueta 0.9.2.1. No incluidos: iconos de edad B45 ni «versión S».
+
 ## 0.9.2.1 (versionCode 48) — 12 dic 2026 · branch v092 (desde beb16c1) · SIN instalar
 versionName sigue «0.9.2.1»; versionCode 47 → 48. Cierra lo que la vc47 dejó abierto.
 - **Pausa (David 23:17):** Atrás = «Ir al directo» (cierra la barra y vuelve al punto en directo); OK = Reanudar; ▼ sigue como atajo. Pistas: «OK Reanudar · Atrás Ir al directo · ◀ ▶ −/+ 10 s».

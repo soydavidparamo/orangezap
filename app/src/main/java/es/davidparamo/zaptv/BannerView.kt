@@ -133,6 +133,21 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
     // 0.8.11 (David): sin degradado; los botones se cortan sin más en el borde de la fila
     private val btnScroll = android.widget.HorizontalScrollView(a)
     private val hintRow = KeyHint.row(a, 36f, "▲ ▼" to "Canal", "◀ ▶" to "Acciones", "OK" to "Elegir", "Atrás" to "Cerrar")
+    /** 0.9.3 (Figma I · 1.4, 286-910): pistas con la sinopsis completa abierta. */
+    private val hintRowSyn = KeyHint.row(a, 36f, "▲ ▼" to "Canal", "◀ ▶" to "Acciones", "INFO" to "Sinopsis breve", "Atrás" to "Cerrar")
+    /**
+     * 0.9.3 (Figma I · 1.4): sinopsis completa en el sitio de la línea, 1198×116 px recortada (4 líneas, Regular 24 blanco
+     * 80 %), con fundido inferior de 40 px (#0B0C12 0 → 85 %). Si no cabe sube despacio en vertical (VScrollBox: 2 s de
+     * pausa, 12 dp/s), sin «…».
+     */
+    private val synFullText = android.widget.TextView(a).apply { textSize = 12f; setTextColor(V092.W80); typeface = Ui.font(a, false); includeFontPadding = false }
+    private val synFull = VScrollBox(a, 4, synFullText)
+    private val synFullBox = FrameLayout(a).apply {
+        addView(synFull, FrameLayout.LayoutParams(-1, V092.px(a, 116f)))
+        addView(View(a).apply { background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x000B0C12, 0xD90B0C12.toInt())) },
+            FrameLayout.LayoutParams(-1, V092.px(a, 40f), Gravity.BOTTOM))
+        visibility = GONE
+    }
     /** Figma 15:899 "Boton pastilla": solo estrella 32 px (16 dp), 112×64 px (56×32 dp); rellena si el canal es favorito. */
     private val b0 = Ui.Pill(a, "", R.drawable.ic_star_outline, iconSizeDp = 16)
     private val bPip = Ui.Pill(a, "", R.drawable.ic_pip, iconSizeDp = 16)
@@ -191,7 +206,7 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
     init {
         // 0.9.2.1: Figma 256-344 no tiene degradado propio detrás del banner (solo el vídeo): sin fondo
         background = null
-        setPadding(V092.px(a, 96f), a.dp(56), V092.px(a, 96f), V092.px(a, 1080f - 958f)) // 0.9.2.1: Figma, las pistas acaban en y=958
+        setPadding(V092.px(a, 96f), a.dp(56), V092.px(a, 96f), V092.px(a, 54f)) // 0.9.3: Figma B1 256-344, banner y tira acaban en y=1026
         clipChildren = false; clipToPadding = false
         // columna de canales
         // 0.8.11b (fotos de David): el canal de debajo del seleccionado se pintaba a la altura de la fila de botones y
@@ -199,10 +214,11 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
         // inferior = 8 dp de aire bajo la pastilla + 32 dp de pastilla + 8 dp de separación), sin recortes.
         col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; clipChildren = false; clipToPadding = false }
         val alphas = floatArrayOf(0.50f, 0.60f, 0.70f) // 0.9.2 (#13): vecinas legibles (antes 0,10/0,25/0,40)
-        tiles.forEachIndexed { i, t -> t.alpha = alphas[i]; col.addView(t, LinearLayout.LayoutParams(a.dp(56), a.dp(48)).apply { bottomMargin = a.dp(8) }) }
-        col.addView(focusTile, LinearLayout.LayoutParams(a.dp(109), a.dp(61)).apply { bottomMargin = a.dp(8); topMargin = a.dp(4) })
+        // 0.9.3 (Figma «Tira de canales»): ChannelCard 108×109 px, enfocada 218×122 px, hueco 12 px
+        tiles.forEachIndexed { i, t -> t.alpha = alphas[i]; col.addView(t, LinearLayout.LayoutParams(V092.px(a, 108f), V092.px(a, 109f)).apply { bottomMargin = V092.px(a, 12f) }) }
+        col.addView(focusTile, LinearLayout.LayoutParams(V092.px(a, 218f), V092.px(a, 122f)).apply { bottomMargin = V092.px(a, 12f) })
         below.alpha = 0.7f
-        col.addView(below, LinearLayout.LayoutParams(a.dp(56), a.dp(48)))
+        col.addView(below, LinearLayout.LayoutParams(V092.px(a, 108f), V092.px(a, 109f)))
         // información
         Ui.clipRound(image, 8f)
         // 0.9.0.3: Figma 49:465 — la imagen va arriba, alineada con el canal, y la columna de textos (canal, título,
@@ -212,10 +228,11 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
         headRow.addView(image, LinearLayout.LayoutParams(a.dp(120), a.dp(68)))
         headRow.addView(LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
-            addView(head); addView(title, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(4) })
-            addView(descLine, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-            addView(timeRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(8) })
-            addView(next, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(6) })
+            addView(head); addView(title, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = V092.px(a, 6f) }) // Figma: hueco 6 px
+            addView(descLine, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = V092.px(a, 6f) })
+            addView(synFullBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V092.px(a, 116f)).apply { topMargin = V092.px(a, 6f) })
+            addView(timeRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = V092.px(a, 6f) })
+            addView(next, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = V092.px(a, 6f) })
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = V092.px(a, 36f) }) // Figma: 36 px entre imagen y textos
         timeRow.orientation = LinearLayout.HORIZONTAL; timeRow.gravity = Gravity.CENTER_VERTICAL
         timeRow.addView(tStart)
@@ -235,9 +252,10 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
             b.compoundDrawablePadding = 0
             // 0.9.2 (#3): solo icono en reposo; con foco se expande con su etiqueta
             b.focusLabel = when (b) { b0 -> "Favorito"; bPip -> "Ver en PiP"; bAudio -> "Audio"; else -> "Subtítulos" }
+            b.minWidth = V092.px(a, 92f); b.minimumWidth = V092.px(a, 92f) // 0.9.3: Figma, botón de solo icono 92×64 px
             buttons.addView(b, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, a.dp(32)).apply { if (i > 0) leftMargin = a.dp(10) }) // Figma: hueco 20 px = 10 dp
         }
-        listOf(b1, b2, b4, b3).forEach { b ->
+        listOf(b1, b2, b3, b4).forEach { b -> // 0.9.3: orden del Figma (Ficha · Desde el principio · Grabar · Últimos 7 días)
             b.isFocusable = false
             b.textSize = 14f; b.setPadding(a.dp(14), 0, a.dp(16), 0); b.compoundDrawablePadding = a.dp(7) // 0.9.2.1: Figma 28 px = 14 sp, relleno 14/16 dp
             buttons.addView(b, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, a.dp(32)).apply { leftMargin = a.dp(10) })
@@ -269,21 +287,26 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
         // más); lo que se corregía es el recorte VERTICAL: 16 dp de aire arriba y abajo (el HorizontalScrollView recorta siempre a sus límites) dentro de la fila para la escala,
         // la sombra y la marca "ES" del botón enfocado; los márgenes negativos mantienen la fila en su sitio
         btnScroll.isHorizontalFadingEdgeEnabled = false // 0.8.11: sin fundido
-        buttons.setPadding(a.dp(6), a.dp(16), a.dp(24), a.dp(16)); buttons.clipChildren = false; buttons.clipToPadding = false
+        buttons.setPadding(a.dp(6), V092.px(a, 4f), a.dp(24), V092.px(a, 4f)); buttons.clipChildren = false; buttons.clipToPadding = false
         btnScroll.isFocusable = false; btnScroll.descendantFocusability = FOCUS_AFTER_DESCENDANTS
         btnScroll.addView(buttons, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         // 0.9.2.1 (Figma 256-344): «Acciones (scroll horizontal con peek)» con fundido de 160 px a la derecha
         val actionsFrame = FrameLayout(a).apply { clipChildren = false; clipToPadding = false }
-        actionsFrame.addView(btnScroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+// 0.9.3: marco de 72 px (botones de 64 px a 4 px del borde); antes el fundido MATCH_PARENT estiraba el marco a todo el alto
+        actionsFrame.addView(btnScroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL))
         actionsFrame.addView(View(a).apply { background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0x000B0C12, 0xFF0B0C12.toInt())) },
-            LayoutParams(V092.px(a, 160f), LayoutParams.MATCH_PARENT, Gravity.END))
-        box.addView(actionsFrame, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(6) - a.dp(10); bottomMargin = -a.dp(8); leftMargin = -a.dp(6) })
+            LayoutParams(V092.px(a, 160f), V092.px(a, 72f), Gravity.END))
+        box.addView(actionsFrame, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V092.px(a, 72f)).apply { topMargin = V092.px(a, 22f); leftMargin = -a.dp(6) })
         // «Pistas (1.ª vez por sesión, M11)»: ▲ ▼ Canal · ◀ ▶ Acciones · OK Elegir · Atrás Cerrar (hueco 36 px)
-        box.addView(hintRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, V092.px(a, 100f)).apply { topMargin = V092.px(a, 22f) - a.dp(8) })
+        box.addView(FrameLayout(a).apply {
+            addView(hintRow, FrameLayout.LayoutParams(-2, -1))
+            hintRowSyn.visibility = GONE
+            addView(hintRowSyn, FrameLayout.LayoutParams(-2, -1))
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, V092.px(a, 100f)).apply { topMargin = V092.px(a, 22f) })
         val rowAll = LinearLayout(a).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM; clipChildren = false; clipToPadding = false
-            addView(col, LinearLayout.LayoutParams(a.dp(112), LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = a.dp(48) })
-            addView(box, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = a.dp(16) })
+            addView(col, LinearLayout.LayoutParams(V092.px(a, 218f), LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(box, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = V092.px(a, 36f) }) // Figma: banner en x=350
         }
         addView(rowAll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         visibility = GONE
@@ -291,7 +314,7 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
 
     fun setChannels(list: List<Channel>) { channels = list }
     /** Vista previa: foco en el botón [i] de la fila (0 = estrella, 1 = PiP…). */
-    fun focusButtonForPreview(i: Int) { allButtons.forEach { it.isFocusable = true }; allButtons.getOrNull(i)?.requestFocus() }
+    fun focusButtonForPreview(i: Int) { allButtons.forEach { it.isFocusable = true }; allButtons.getOrNull(i)?.let { it.isFocusableInTouchMode = true; it.requestFocus() } }
 
 
     /** PiP o pistas cambiadas: estados activos al día sin redibujar el banner. */
@@ -309,6 +332,7 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
 
     /** [epg]/[nbOverride]: datos de vista previa (render JVM de comparación con el Figma); en la app, null. */
     fun show(ch: Channel, autoHideMs: Long = 4500, epg: Pair<Program?, Program?>? = null, nbOverride: List<Channel?>? = null) {
+        hintRowSyn.visibility = GONE
         hintRow.visibility = if (hintShows++ < 3) VISIBLE else INVISIBLE // M11: pistas las 3 primeras veces por sesión
         this.autoHideMs = autoHideMs
         val t = ++token
@@ -344,11 +368,10 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
                 append(" · ${CatchupStore.dayShort(cu.startMs)} · Atrás para volver al directo")
                 setSpan(ForegroundColorSpan(Ui.TEXT_DIM), s, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             } else nx?.let { n ->
+                // 0.9.3: Figma, toda la línea Regular 24 tenue: «A continuación · 17:00 Y ahora, Sonsoles»
                 SpannableStringBuilder().apply {
-                    append("A continuación", android.text.style.StyleSpan(android.graphics.Typeface.BOLD), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    val s = length
-                    append(" · ${Ui.hm(n.startMs)} - ${n.title}")
-                    setSpan(ForegroundColorSpan(Ui.TEXT_DIM), s, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    append("A continuación · ${Ui.hm(n.startMs)} ${n.title}")
+                    setSpan(ForegroundColorSpan(Ui.TEXT_DIM), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
             } ?: ""
         }
@@ -475,20 +498,21 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
     fun keepFor(ms: Long) { autoHideMs = ms; touch() }
 
 
+    /** 0.9.3 (Figma I · 1.4): INFO o «Ficha» abren la sinopsis completa en el propio banner; INFO otra vez la cierra. */
+    fun toggleSynopsis() { if (synopsis) showNormal() else showSynopsis() }
+
     private fun showSynopsis() {
         val ch = cur ?: return; val p = now ?: return
         synopsis = true
-        headRow.visibility = GONE; timeRow.visibility = GONE; next.visibility = GONE; descLine.visibility = GONE
-        synBox.visibility = VISIBLE
-        synText.text = p.desc ?: "Cargando sinopsis…"
-        synLabel.text = "Sinopsis"
-        // título grande arriba de la sinopsis
-        if (synTitle.parent == null) synBox.addView(synTitle, 0)
-        synTitle.text = p.title
-        b1.text = "Volver"; b1.setIconRes(R.drawable.ic_back)
-        Ui.fadeIn(synBox, 6f, 160)
+        descLine.visibility = GONE
+        synFullText.text = p.desc ?: "Cargando sinopsis…"
+        synFullBox.visibility = VISIBLE
+        setPadding(paddingLeft, paddingTop, paddingRight, V092.px(a, 84f)) // Figma 1.4: el banner con sinopsis acaba en y=996
+        col.translationY = V092.pxf(a, 30f) // … y la tira de canales sigue acabando en y=1026
+        if (hintRow.visibility == VISIBLE || hintRowSyn.visibility == VISIBLE) { hintRow.visibility = GONE; hintRowSyn.visibility = VISIBLE }
+        Ui.fadeIn(synFullBox, 6f, 160)
         if (p.desc == null) EpgDetails.complete(a, ch.id, p) { full ->
-            if (cur?.id == ch.id && synopsis) { now = full; synText.text = full.desc ?: "No hay sinopsis disponible para este programa." }
+            if (cur?.id == ch.id && synopsis) { now = full; synFullText.text = full.desc ?: "No hay sinopsis disponible para este programa." }
         }
         scheduleHide()
     }
@@ -496,6 +520,9 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
     private fun showNormal() {
         synopsis = false
         synBox.visibility = GONE
+        synFullBox.visibility = GONE
+        setPadding(paddingLeft, paddingTop, paddingRight, V092.px(a, 54f)); col.translationY = 0f
+        if (hintRowSyn.visibility == VISIBLE) { hintRowSyn.visibility = GONE; hintRow.visibility = VISIBLE }
         headRow.visibility = VISIBLE; next.visibility = VISIBLE
         timeRow.visibility = if (now != null) VISIBLE else INVISIBLE
         cur?.let { bindDesc(it, now, token, catchup?.first == it.id) }

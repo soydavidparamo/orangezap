@@ -123,11 +123,16 @@ class U7dGuideView(
     private val empty = Ui.text(c, "", 16f, Ui.TEXT_DIM).apply { gravity = Gravity.CENTER }
     private val notice = Ui.text(c, "", 13f, Ui.ACCENT, true)
     private val dImage = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0x22FFFFFF) }
-    private val dTitle = Ui.text(c, "", 22f, Ui.TEXT, true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.05f) }
-    private val dSub = Ui.text(c, "", 14f, Ui.TEXT_SOFT, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
-    private val dMeta = Ui.text(c, "", 13f, Ui.TEXT_DIM)
-    private val dState = Ui.text(c, "", 13f, Ui.ACCENT, true)
-    private val dDesc = Ui.text(c, "", 14f, Ui.TEXT_SOFT).apply { maxLines = 6; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.15f) }
+    // 0.9.3 (Figma 3.5): ficha igual que la de la guía: título Bold 40, subtítulo Bold 26, horario 26, estado Bold 26, sinopsis 28/130 %
+    private val dTitle = Ui.text(c, "", 20f, Ui.TEXT, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+    private val dSub = Ui.text(c, "", 13f, Ui.TEXT_SOFT, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+    private val dMeta = Ui.text(c, "", 13f, Ui.TEXT_DIM).apply { maxLines = 1 }
+    private val dState = Ui.text(c, "", 13f, Ui.ACCENT, true).apply { maxLines = 1 }
+    private val dDesc = Ui.text(c, "", 14f, Ui.TEXT_SOFT).apply { maxLines = 3; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.3f) }
+    private val bPlay = ActionButton(c, "Reproducir", R.drawable.ic_play)
+    private val bFav = ActionButton(c, "", R.drawable.ic_star_outline).apply { contentDescription = "Favorito" }
+    private val buttons = listOf(bPlay, bFav)
+    private var inButtons = false
     private val rows = ArrayList<Row>()
     private var token = 0
     private var imgToken = 0
@@ -136,6 +141,7 @@ class U7dGuideView(
     private var sel: Row? = null
     private val pendingImg = Runnable { loadImage() }
     private val pendingDay = Runnable { loadDay(dayIdx, focusList = false) }
+    private var noteView: View? = null
 
     private inner class Row(val d: EpgDetails.Detail, val ok: Boolean, val airing: Boolean) : LinearLayout(c) {
         val time = Ui.text(c, Ui.hm(d.start), 16f, Ui.TEXT, true)
@@ -181,64 +187,89 @@ class U7dGuideView(
     init {
         setBackgroundColor(0xFF080A10.toInt()) // 0.8.9b: opaco (no asoma nada por detrás)
         isFocusable = false
-        val col = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(c.dp(48), c.dp(28), c.dp(48), c.dp(16)); clipChildren = false; clipToPadding = false }
-        // cabecera
+        // 0.9.3: maqueta de la Figma 3.5 (mismas medidas que la guía 3.3): cabecera en x 96 · y 48, días en y 200,
+        // lista e imagen en y 296, ficha de 760 px en x 1064
+        val col = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(c.dp(48), V092.px(c, 48f), c.dp(48), c.dp(16)); clipChildren = false; clipToPadding = false }
         val logo = ChannelCard(c, channel, showNumber = false, radiusDp = 10f).apply { isFocusable = false; alpha = 1f; onFocusChangeListener = null }
         logo.load()
-        val head = LinearLayout(c).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; clipChildren = false
-            addView(logo, LinearLayout.LayoutParams(c.dp(96), c.dp(54)))
+        val chBox = LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(V092.px(c, 16f), V092.px(c, 12f), V092.px(c, 28f), V092.px(c, 12f)); minimumHeight = V092.px(c, 150f)
+            addView(logo, LinearLayout.LayoutParams(c.dp(88), c.dp(50)))
             addView(LinearLayout(c).apply {
                 orientation = LinearLayout.VERTICAL
-                addView(Ui.text(c, "Últimos 7 días", 13f, Ui.TEXT_DIM, true))
-                addView(Ui.text(c, (channel.lcn?.let { "$it · " } ?: "") + channel.name, 24f, Ui.TEXT, true), LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(2) })
-            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = c.dp(16) })
-            addView(Ui.text(c, "OK reproducir · Izq./der. día · Atrás cerrar", 13f, Ui.TEXT_DIM))
+                addView(V092.t(c, "Últimos 7 días", 26f, V092.DIM, true))
+                addView(V092.t(c, (channel.lcn?.let { "$it · " } ?: "") + channel.name, 48f, Ui.TEXT, true), LinearLayout.LayoutParams(-2, -2).apply { topMargin = V092.px(c, 4f) })
+            }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = V092.px(c, 28f) })
         }
-        // capa de cabecera (logo, nombre, aviso y días) por encima de la lista: fondo propio y elevación
+        val head = LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL; clipChildren = false
+            addView(chBox, LinearLayout.LayoutParams(-2, -2))
+            addView(View(c), LinearLayout.LayoutParams(0, 1, 1f))
+            addView(KeyHint.row(c, 28f, "OK" to "Reproducir", "◀ ▶" to "Día", "INFO" to "Acciones"), LinearLayout.LayoutParams(-2, -2).apply { topMargin = V092.px(c, 78f) })
+        }
         val header = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false
             setBackgroundColor(0xFF080A10.toInt()); translationZ = c.dpf(6f)
         }
         header.addView(head)
-        header.addView(notice, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(10) })
-        // días: holgura de 8 dp para la escala 1,06 del foco y la sombra (sin recortes)
-        val dayRow = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false; clipToPadding = false; setPadding(c.dp(8), c.dp(8), c.dp(32), c.dp(8)) }
+        val dayRow = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false; clipToPadding = false; setPadding(0, V092.px(c, 24f), 0, V092.px(c, 24f)) }
         dayPills.forEachIndexed { i, p ->
             p.onPress { focusList() }
             p.setOnFocusChangeListener(chain(p.onFocusChangeListener) { f -> if (f && !quiet && i != dayIdx) { dayIdx = i; markDay(); ui.removeCallbacks(pendingDay); ui.postDelayed(pendingDay, 220) } })
-            dayRow.addView(p, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, c.dp(36)).apply { if (i > 0) leftMargin = c.dp(10) })
+            p.setPadding(V092.px(c, 28f), 0, V092.px(c, 28f), 0) // Figma v092/Chip: 28 px a los lados
+            dayRow.addView(p, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, V092.px(c, 65f)).apply { if (i > 0) leftMargin = V092.px(c, 16f) })
         }
-        header.addView(dayRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(6); leftMargin = -c.dp(8) })
+        // nota a la derecha de los días (Figma: «Programas de hoy en adelante: GUÍA ▶», y = 216); los avisos de sesión o de canal sin
+        // Últimos 7 días ocupan ese mismo hueco, en naranja
+        val note = V092.t(c, "Programas de hoy en adelante: GUÍA ▶", 24f, V092.DIM, false, 1.2f)
+        notice.textSize = 12f; notice.maxWidth = V092.px(c, 600f); notice.gravity = Gravity.END
+        header.addView(FrameLayout(c).apply {
+            clipChildren = false
+            addView(dayRow, FrameLayout.LayoutParams(-2, -2))
+            addView(note, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.TOP).apply { topMargin = V092.px(c, 40f) })
+            addView(notice, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL)) // aviso (sin sesión…): hasta 2 líneas, a la altura de los días
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, -2).apply { topMargin = -V092.px(c, 22f) })
+        noteView = note
         col.addView(header, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        // cuerpo: lista + detalle
+        list.setPadding(c.dp(10), 0, c.dp(10), c.dp(16))
         scroller.addView(list)
-        // 0.8.9b: la caja de la lista recorta (antes las filas desplazadas se pintaban por encima de la cabecera, en la franja superior)
         val listBox = FrameLayout(c).apply { clipChildren = true; clipToPadding = true }
         listBox.addView(scroller, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         listBox.addView(empty, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        // fundido bajo la cabecera: las filas que suben se desvanecen en vez de cortarse en seco
         listBox.addView(View(c).apply {
-            // fundido de 28 dp con curva suave (varios pasos) y tramado: sin franjas ni corte a media fila
             background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(0xFF080A10.toInt(), 0xF0080A10.toInt(), 0xC8080A10.toInt(), 0x8C080A10.toInt(), 0x48080A10, 0x18080A10, 0x00080A10)).apply { setDither(true) }
         }, LayoutParams(LayoutParams.MATCH_PARENT, c.dp(28), Gravity.TOP))
         Ui.clipRound(dImage, 12f)
+        val btns = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; clipChildren = false; clipToPadding = false; setPadding(V092.px(c, 16f), V092.px(c, 12f), V092.px(c, 16f), V092.px(c, 12f)) }
+        buttons.forEachIndexed { i, b ->
+            b.isFocusable = false
+            val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, V092.px(c, 64f)).apply { if (i > 0) leftMargin = V092.px(c, 20f) }
+            if (b === bFav) { b.setPadding(V092.px(c, 28f), 0, V092.px(c, 32f), 0); lp.width = V092.px(c, 92f) }
+            btns.addView(b, lp)
+        }
+        bPlay.onPress { sel?.let { pick(it) } }
+        bFav.setIconRes(if (ChannelStore.isFavorite(c, channel.id)) R.drawable.ic_star_filled else R.drawable.ic_star_outline)
+        bFav.onPress { val v = ChannelStore.toggleFavorite(c, channel.id); bFav.setIconRes(if (v) R.drawable.ic_star_filled else R.drawable.ic_star_outline) }
         val detail = LinearLayout(c).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(dImage, LinearLayout.LayoutParams(c.dp(400), c.dp(225)))
-            addView(dTitle, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(14) })
-            addView(dSub, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(4) })
-            addView(dMeta, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(8) })
-            addView(dState, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(4) })
-            addView(VScrollBox(c, 6, dDesc), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(10) })
+            orientation = LinearLayout.VERTICAL; clipChildren = true; clipToPadding = true
+            setPadding(V092.px(c, 16f), 0, 0, 0)
+            addView(dImage, LinearLayout.LayoutParams(c.dp(256), c.dp(144)))
+            addView(dTitle, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = V092.px(c, 24f) })
+            addView(dSub, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = V092.px(c, 6f) })
+            addView(dMeta, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = V092.px(c, 12f) })
+            addView(dState, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = V092.px(c, 6f) })
+            addView(VScrollBox(c, 3, dDesc), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = V092.px(c, 16f) })
+            addView(android.widget.HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; overScrollMode = OVER_SCROLL_NEVER; clipChildren = false; isFocusable = false; addView(btns) },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = V092.px(c, 8f - 12f); leftMargin = -V092.px(c, 16f) })
         }
         val body = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL; clipChildren = false
-            addView(listBox, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply { leftMargin = -c.dp(10) })
-            addView(detail, LinearLayout.LayoutParams(c.dp(400), LinearLayout.LayoutParams.MATCH_PARENT).apply { leftMargin = c.dp(28) })
+            addView(listBox, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+            addView(detail, LinearLayout.LayoutParams(V092.px(c, 760f + 16f), LinearLayout.LayoutParams.MATCH_PARENT).apply { leftMargin = V092.px(c, 20f) })
         }
-        col.addView(body, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = c.dp(8) })
+        col.addView(body, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = V092.px(c, 7f) })
         addView(col, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         refreshNotice()
         markDay()
@@ -264,10 +295,11 @@ class U7dGuideView(
             else -> ""
         }
         notice.visibility = if (notice.text.isEmpty()) GONE else VISIBLE
+        noteView?.visibility = if (notice.text.isEmpty()) VISIBLE else INVISIBLE
     }
 
     /** Día elegido: punto de acento en su pastilla (estado activo, mismo lenguaje que PiP/subtítulos). */
-    private fun markDay() { dayPills.forEachIndexed { i, p -> p.setActive(0, if (i == dayIdx) "" else null) } }
+    private fun markDay() { dayPills.forEachIndexed { i, p -> p.setActive(0, null); p.selectedTab = i == dayIdx } } // 0.9.3 (Figma 3.5): relleno + barra naranja
 
     /** Abre con el día de hoy y el foco en el último programa emitido (o en emisión). */
     fun start() {
@@ -359,6 +391,7 @@ class U7dGuideView(
         }
         dState.setTextColor(if (r.ok || r.airing) Ui.ACCENT else Ui.TEXT_DIM)
         dDesc.text = d.desc ?: ""
+        bPlay.enabledAction = r.ok || (r.airing && d.pid != null)
         val t = android.os.SystemClock.uptimeMillis()
         val parts = listOf(dTitle, dSub, dMeta, dState, dDesc)
         if (t - lastSelAt > 140) Ui.stagger(parts, dxDp = 8f, dyDp = 0f, stepMs = 20, ms = 140) else Ui.settle(parts)
@@ -395,8 +428,19 @@ class U7dGuideView(
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val k = event.keyCode
         val down = event.action == KeyEvent.ACTION_DOWN
-        if (k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_ESCAPE) { if (!down) onClose(); return true }
         val f = findFocus()
+        // 0.9.3 (Figma 3.5 «INFO Acciones»): INFO lleva a los botones de la ficha; Atrás o ▲ vuelven a la lista
+        if (inButtons) {
+            if (k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_ESCAPE || k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_INFO || k == KeyEvent.KEYCODE_PROG_GREEN) { if (down) leaveButtons(); return true }
+            if (k == KeyEvent.KEYCODE_DPAD_DOWN) return true
+            if (k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                if (down) { val i = buttons.indexOf(f); val n = (i + if (k == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1).coerceIn(0, buttons.size - 1); buttons[n].requestFocus() }
+                return true
+            }
+            return super.dispatchKeyEvent(event)
+        }
+        if (k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_ESCAPE) { if (!down) onClose(); return true }
+        if ((k == KeyEvent.KEYCODE_INFO || k == KeyEvent.KEYCODE_PROG_GREEN) && f is Row) { if (down) enterButtons(); return true }
         val inPills = f is Ui.Pill && f in dayPills
         val inRow = f is Row
         when (k) {
@@ -411,6 +455,17 @@ class U7dGuideView(
             }
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    private fun enterButtons() {
+        if (sel == null) return
+        inButtons = true; buttons.forEach { it.isFocusable = true }
+        bPlay.requestFocus()
+    }
+    private fun leaveButtons() {
+        inButtons = false
+        (lastRow ?: rows.lastOrNull())?.requestFocus()
+        buttons.forEach { it.isFocusable = false }
     }
 
     fun release() { ui.removeCallbacksAndMessages(null); token++ }

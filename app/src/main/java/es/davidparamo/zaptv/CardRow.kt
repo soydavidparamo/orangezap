@@ -21,10 +21,13 @@ import android.widget.LinearLayout
  * dos líneas. Una instancia por fila: se mueve y se rellena al cambiar el foco (no se crean vistas al navegar).
  * Entrada escalonada por microsecciones (imagen → título → hora → progreso → atajos, 30 ms entre cada una).
  */
-class FocusFicha(c: Context, private val actions: BannerActions?, private val onFavChanged: (Channel, Boolean) -> Unit) : LinearLayout(c) {
+class FocusFicha(c: Context, private val actions: BannerActions?, private val onFavChanged: (Channel, Boolean) -> Unit,
+                 /** 0.9.3: ancho del Figma (miniguía 3.1: 1015 px con atajos; inicio 1.1: 420 px sin atajos). */
+                 private val widthFigPx: Float = 1015f) : LinearLayout(c) {
     private val img = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0x22FFFFFF) }
-    private val title = Ui.text(c, "", 20f, Ui.TEXT, true).apply { maxLines = 2; /* 0.9.2.1: Figma «Programa en emisión (protagonista)» Bold 40 px */ ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.0f) }
-    private val time = Ui.text(c, "", 14f, V092.W80, true).apply { setLineSpacing(0f, 1.2f) } // Figma Bold 28 px blanco 80 %
+    // 0.9.3 (Figma 3.1 / 1.1): título Bold 40 en una línea (ticker si no cabe), horario 28 px blanco 80 % con línea 120 %
+    private val title = V092.t(c, "", 40f, V092.TEXT, true).apply { maxLines = 1 }
+    private val time = V092.t(c, "", 28f, V092.W80, true, 1.2f)
     private val desc = Ui.text(c, "", 12f, Ui.TEXT_SOFT).apply { maxLines = 3; ellipsize = android.text.TextUtils.TruncateAt.END; visibility = GONE; setLineSpacing(0f, 1.1f) }
     private val bar = Ui.Progress(c, 3)
     private val bFav = Ui.Pill(c, "", R.drawable.ic_star_outline)
@@ -33,7 +36,7 @@ class FocusFicha(c: Context, private val actions: BannerActions?, private val on
     private val bSubs = Ui.Pill(c, "", R.drawable.ic_subs)
     private val bInfo = Ui.Pill(c, "", R.drawable.ic_info)
     private val bRestart = Ui.Pill(c, "", R.drawable.ic_restart)
-    private val bRecord = Ui.Pill(c, "", R.drawable.ic_record)
+    private val bRecord = Ui.Pill(c, "Grabar", R.drawable.ic_record, iconSizeDp = 16)
     private val bU7d = Ui.Pill(c, "", R.drawable.ic_history)
     /** Orden: estrella, PiP, audio, subtítulos y después ficha, desde el principio, últimos 7 días, grabar (pastillas solo-icono). */
     val buttons: List<Ui.Pill> = listOf(bFav, bPip, bAudio, bSubs, bInfo, bRestart, bU7d, bRecord)
@@ -46,27 +49,34 @@ class FocusFicha(c: Context, private val actions: BannerActions?, private val on
     private var ch: Channel? = null
     private var now: Program? = null
     var inButtons = false; private set
+    /** 0.9.3: atajos visibles (miniguía con foco en la tarjeta); en el inicio sin foco en la fila solo título, hora y progreso. */
+    var showButtons = true
 
     init {
         orientation = HORIZONTAL
         gravity = Gravity.TOP
         isFocusable = false
         clipChildren = false; clipToPadding = false
-        Ui.clipRound(img, 10f)
-        addView(img, LayoutParams(c.dp(106), c.dp(60)))
+        // 0.9.3 (Figma 3.1 «Ficha del canal enfocado», 1.1 «Programa en emisión»): sin imagen; título, horario, progreso
+        // 420×6 px y, en la miniguía, atajos v092 de 64 px (solo icono 92 px, hueco 20 px); hueco vertical 8 px
+        val px = { v: Float -> V092.px(c, v) }
         texts.orientation = VERTICAL
         texts.clipChildren = false; texts.clipToPadding = false
-        texts.addView(title)
-        texts.addView(time, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(3) })
-        texts.addView(desc, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(3) })
-        texts.addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, c.dp(3)).apply { topMargin = c.dp(6) })
+        texts.addView(title, LayoutParams(LayoutParams.MATCH_PARENT, px(48f)))
+        texts.addView(time, LayoutParams(LayoutParams.WRAP_CONTENT, px(36f)).apply { topMargin = px(8f) })
+        texts.addView(desc, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = px(8f) })
+        texts.addView(bar, LayoutParams(px(420f), px(6f)).apply { topMargin = px(8f) })
         btnRow.orientation = HORIZONTAL; btnRow.clipChildren = false; btnRow.clipToPadding = false
-        buttons.forEachIndexed { i, b ->
-            b.setPadding(0, 0, 0, 0); b.minHeight = c.dp(28); b.isFocusable = false
-            btnRow.addView(b, LayoutParams(c.dp(32), c.dp(28)).apply { if (i > 0) leftMargin = c.dp(4) })
+        listOf(bAudio, bSubs).forEach { it.visibility = GONE } // Figma 3.1: estrella, PiP, ficha, desde el principio, 7 días, grabar
+        listOf(bFav, bPip, bInfo, bRestart, bU7d, bRecord).forEachIndexed { i, b ->
+            b.isFocusable = false
+            if (b === bRecord) { b.textSize = 14f; b.compoundDrawablePadding = c.dp(7) } else { b.minWidth = px(92f); b.minimumWidth = px(92f) }
+            b.setPadding(c.dp(14), 0, c.dp(16), 0)
+            btnRow.addView(b, LayoutParams(LayoutParams.WRAP_CONTENT, px(64f)).apply { if (i > 0) leftMargin = px(20f) })
         }
-        texts.addView(btnRow, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(8) })
-        addView(texts, LayoutParams(c.dp(TEXT_DP), LayoutParams.WRAP_CONTENT).apply { leftMargin = c.dp(10) })
+        listOf(bAudio, bSubs).forEach { btnRow.addView(it, LayoutParams(0, 0)) }
+        texts.addView(btnRow, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { topMargin = px(8f + 6f + 8f) })
+        addView(texts, LayoutParams(px(widthFigPx), LayoutParams.WRAP_CONTENT))
         parts = listOf(img, title, time, bar, btnRow)
         bFav.onPress {
             val c0 = ch ?: return@onPress
@@ -103,8 +113,21 @@ class FocusFicha(c: Context, private val actions: BannerActions?, private val on
         val p = if (channel.usable) EpgStore.nowNext(context, channel.id).first else null
         now = p
         title.text = p?.title ?: if (channel.usable) channel.name else "Falta el id de este canal"
-        title.maxLines = 2; desc.visibility = GONE; time.visibility = VISIBLE
-        time.text = p?.let { val left = ((it.endMs - System.currentTimeMillis()) / 60_000L).coerceAtLeast(0); "${Ui.hm(it.startMs)} – ${Ui.hm(it.endMs)}" + (if (System.currentTimeMillis() in it.startMs until it.endMs) " · quedan $left min" else "") } ?: "Guía no disponible" // Figma 1.1
+        title.maxLines = 1; desc.visibility = GONE; time.visibility = VISIBLE
+        bRecord.requiresAccount = !OrangeAccount.configured(context)
+        // 0.9.3 (Figma 3.1): «15:45 – 19:00 · Quedan 2 h 01 min» (Bold 28 blanco 80 %, «Quedan» en regular)
+        time.text = p?.let {
+            val sb = android.text.SpannableStringBuilder("${Ui.hm(it.startMs)} – ${Ui.hm(it.endMs)}")
+            val nowMs = System.currentTimeMillis()
+            if (nowMs in it.startMs until it.endMs) {
+                val left = ((it.endMs - nowMs) / 60_000L).coerceAtLeast(0)
+                sb.append(" · ")
+                val s0 = sb.length; sb.append("Quedan")
+                sb.setSpan(android.text.style.TypefaceSpan(Ui.font(context, false)), s0, sb.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                sb.append(" " + (if (left >= 60) "${left / 60} h %02d min".format(left % 60) else "$left min"))
+            }
+            sb
+        } ?: "Guía no disponible"
         bar.visibility = if (p != null) VISIBLE else INVISIBLE
         bar.set(Ui.progressOf(p), animate = animate, delayMs = 90)
         setFav(ChannelStore.isFavorite(context, channel.id))
@@ -117,6 +140,7 @@ class FocusFicha(c: Context, private val actions: BannerActions?, private val on
         bU7d.enabledAction = act != null && act.canCatchup(channel)
         ActiveStates.apply(act, channel, bPip, bAudio, bSubs)
         if (!inButtons) buttons.forEach { it.isFocusable = false }
+        btnRow.visibility = if (showButtons) VISIBLE else GONE
         img.setImageDrawable(null)
         pendingImg?.let { ui.removeCallbacks(it) }
         val url = p?.image?.let { Ui.programImage(context, it) } ?: ChannelStore.resolveImage(context, channel.logo)
@@ -138,7 +162,7 @@ class FocusFicha(c: Context, private val actions: BannerActions?, private val on
 
     fun focusedButtonIndex() = buttons.indexOfFirst { it.isFocused }
 
-    fun widthPx() = context.dp(106 + 10 + TEXT_DP + 16 + 8)
+    fun widthPx() = V092.px(context, widthFigPx)
 
     companion object { /** 8 pastillas de 32 dp + 7 huecos de 4 dp = 284 dp. */ const val TEXT_DP = 284 }
 }
@@ -165,13 +189,18 @@ class CardRow(
     onFavChanged: (Channel, Boolean) -> Unit = { _, _ -> },
     /** Miniguía sobre el directo: DERECHA desde la tarjeta entra en los atajos. Pantalla 01: solo ABAJO entra. */
     private val rightEntersButtons: Boolean = true,
+    /** 0.9.3 (Figma 3.1): nombre bajo la tarjeta «8 · Telemadrid» Bold 27 (miniguía); false = número en círculo (inicio 1.1). */
+    private val dotName: Boolean = false,
+    fichaWidthFigPx: Float = 1015f,
+    /** 0.9.3: ficha del canal en directo aunque la fila no tenga el foco (inicio). */
+    private val liveFicha: Boolean = false,
 ) : FrameLayout(c) {
     private val m = CardMetrics.of(c)
     private val row = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false; clipToPadding = false }
     // 0.8.23 (foto de David, tarjeta «2 · La 2» cortada con una línea a la izquierda): el recorte iba 12 dp antes del margen
     // y el hueco entre tarjetas es de 10 dp: asomaban 2 dp de la tarjeta anterior. 8 dp bastan para la escala 1,12 del foco.
     val scroll = ManualScrollView(c, safeLeftPx, c.dp(8))
-    private val ficha = FocusFicha(c, actions, onFavChanged)
+    private val ficha = FocusFicha(c, actions, onFavChanged, fichaWidthFigPx)
     val cards = ArrayList<ChannelCard>()
     private val labels = ArrayList<View>()
     private var fichaAt = -1
@@ -187,13 +216,32 @@ class CardRow(
             field = v; cards.forEach { it.setLive(it.channel.id == v) }
             // 0.9.2.1 (Figma 257-521): el canal actual lleva siempre su número en círculo y su nombre bajo la tarjeta
             cards.forEachIndexed { i, cd -> if (cd.channel.id == v) labels.getOrNull(i)?.visibility = VISIBLE else if (i != focusedIdx) hideLabel(i) }
+            showLiveFicha()
         }
     val inButtons get() = ficha.inButtons
 
     private val focusWatcher = ViewTreeObserver.OnGlobalFocusChangeListener { _, newFocus ->
         if (ficha.inButtons && (newFocus == null || newFocus !in ficha.buttons)) ficha.leaveButtons()
         // 0.8.25 (B12): al salir de la fila (pestaña Recientes, otra fila…) se quita la ficha; si no, deja un hueco
-        if (newFocus != null && !containsDesc(newFocus) && fichaAt >= 0) hideFicha()
+        if (newFocus != null && !containsDesc(newFocus) && fichaAt >= 0) { hideFicha(); showLiveFicha() }
+    }
+
+    /**
+     * 0.9.3 (Figma 1.1 Inicio, 257-521): sin foco en la fila, la ficha (título, hora y progreso, sin atajos) acompaña al
+     * canal que se está viendo, a la derecha de su tarjeta.
+     */
+    fun showLiveFicha() {
+        if (!liveFicha || hasFocus()) return
+        val i = cards.indexOfFirst { it.channel.id == liveId }
+        if (i < 0) { if (fichaAt >= 0) hideFicha(); return }
+        ficha.showButtons = true
+        if (fichaAt != i) {
+            (ficha.parent as? LinearLayout)?.removeView(ficha)
+            row.addView(ficha, i + 1, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = m.gap })
+            fichaAt = i
+        }
+        ficha.showButtons = false
+        ficha.bind(channels[i], animate = false)
     }
     private fun containsDesc(v: View): Boolean { var p: Any? = v; while (p is View) { if (p === this) return true; p = p.parent }; return false }
     private fun hideFicha() {
@@ -216,7 +264,11 @@ class CardRow(
                 addView(card, LinearLayout.LayoutParams(m.w, m.h))
                 // 0.8.26 (B23): ancho FIJO de la tarjeta. WRAP_CONTENT + INVISIBLE dejaba el hueco
                 // del nombre largo («Neox 28 HD» cabía, «Paramount Network» no: ocupaba más que la tarjeta).
-                addView(label, LinearLayout.LayoutParams(m.w, c.dp(20)).apply { topMargin = c.dp(10); gravity = Gravity.CENTER_HORIZONTAL })
+                if (dotName) {
+                    // 0.9.3 (Figma 3.1): la tarjeta enfocada crece hacia la derecha y abajo (218×122) y el nombre va 10 px debajo
+                    card.pivotX = 0f; card.pivotY = 0f
+                    addView(label, LinearLayout.LayoutParams(m.w, V092.px(c, 33f)).apply { topMargin = V092.px(c, 23f) })
+                } else addView(label, LinearLayout.LayoutParams(m.w, c.dp(20)).apply { topMargin = c.dp(10); gravity = Gravity.CENTER_HORIZONTAL })
             }
             row.addView(col, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = m.gap })
             cards += card; labels += label
@@ -256,6 +308,10 @@ class CardRow(
 
     private fun nameLabel(ch: Channel): View {
         val c = context
+        if (dotName) return LinearLayout(c).apply {
+            gravity = Gravity.CENTER_HORIZONTAL; visibility = INVISIBLE
+            addView(V092.t(c, (ch.lcn?.let { "$it · " } ?: "") + ch.name, 27f, V092.TEXT, true).apply { maxLines = 1 }, LinearLayout.LayoutParams(-2, -2))
+        }
         return LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; visibility = INVISIBLE
             // 0.8.9: sin el número en círculo junto al nombre (se cortaba); el número queda solo bajo el logo
@@ -273,7 +329,10 @@ class CardRow(
         }
     }
 
-    private fun hideLabel(i: Int) { if (cards.getOrNull(i)?.channel?.id == liveId) return; labels.getOrNull(i)?.let { it.animate().cancel(); it.visibility = INVISIBLE } }
+    private fun hideLabel(i: Int) {
+        if (dotName) labels.getOrNull(i)?.let { l -> if (l.layoutParams.width != m.w) { l.layoutParams.width = m.w; l.requestLayout() } }
+        if (cards.getOrNull(i)?.channel?.id == liveId) return; labels.getOrNull(i)?.let { it.animate().cancel(); it.visibility = INVISIBLE }
+    }
 
     private fun focus(i: Int) {
         val t = android.os.SystemClock.uptimeMillis()
@@ -283,10 +342,11 @@ class CardRow(
         focusedIdx = i
         onFocusIdx(i)
         labels[i].visibility = VISIBLE
+        if (dotName) { val fw = Math.round(m.w * 1.12f); if (labels[i].layoutParams.width != fw) { labels[i].layoutParams.width = fw; labels[i].requestLayout() } }
         if (fast) Ui.settle(listOf(labels[i])) else Ui.fadeIn(labels[i], 4f, 140)
         if (fichaAt != i) {
             (ficha.parent as? LinearLayout)?.removeView(ficha)
-            row.addView(ficha, i + 1, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = context.dp(16) + m.gap })
+            row.addView(ficha, i + 1, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = if (dotName) m.gap else context.dp(16) + m.gap })
             fichaAt = i
         }
         ficha.bind(channels[i], animate = !fast)

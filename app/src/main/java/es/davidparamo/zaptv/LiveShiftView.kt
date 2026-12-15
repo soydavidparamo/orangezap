@@ -36,7 +36,24 @@ class LiveShiftView(c: Context, private val vod: Boolean = false) : FrameLayout(
     val goLive = ActionButton(c, "Ir al directo", R.drawable.ic_live)
     val fromStart = ActionButton(c, "Desde el principio", R.drawable.ic_restart)
     // 0.9.2.1 (David 23:17): Atrás = Ir al directo; OK = Reanudar; ▼ sigue como atajo secundario
-    private val hints = KeyHint.row(c, 36f, "OK" to "Reanudar", "Atrás" to "Ir al directo", "◀ ▶" to "−/+ 10 s")
+    // 0.9.3 (Figma 2.1 261-822): pistas «OK Reanudar · ◀ ▶ −/+ 10 s» (Atrás sigue siendo «Ir al directo», el botón principal)
+    private val hints = KeyHint.row(c, 20f, "OK" to "Reanudar", "◀ ▶" to "−/+ 10 s")
+    // 0.9.3 (Figma 2.2 / 2.3, 286-1062 / 286-1105): con avance o retroceso, OK = ver desde aquí; la flecha repetida sube la velocidad
+    private val hintsRew = KeyHint.row(c, 20f, "OK" to "Ver desde aquí", "◀" to "Más rápido (×2 · ×4 · ×8)").apply { visibility = GONE }
+    private val hintsFf = KeyHint.row(c, 20f, "OK" to "Ver desde aquí", "▶" to "Más rápido (×2 · ×4 · ×8)").apply { visibility = GONE }
+    // 0.9.3 (Figma 3.5b 289-1788): reproducción de Últimos 7 días con la misma barra: «OK Pausa · ◀ ▶ −/+ 10 s»
+    private val hintsU7d = KeyHint.row(c, 20f, "OK" to "Pausa", "◀ ▶" to "−/+ 10 s").apply { visibility = GONE }
+    private var u7dMode = false
+    private var u7dPaused = false
+    /** Posición y duración del programa de Últimos 7 días (ms); la barra se refresca cada segundo mientras se ve. */
+    var u7dPos: (() -> Pair<Long, Long>?)? = null
+    private val u7dTick = object : Runnable {
+        override fun run() {
+            if (!isAttachedToWindow || visibility != VISIBLE || !u7dMode) return
+            u7dPos?.invoke()?.let { (p, d) -> setU7dPos(p, d) }
+            postDelayed(this, 1000)
+        }
+    }
     private val col = LinearLayout(c)
     private var posFrac = 0f; private var liveFrac = 1f
 
@@ -56,8 +73,11 @@ class LiveShiftView(c: Context, private val vod: Boolean = false) : FrameLayout(
         val row1 = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; clipChildren = false }
         row1.addView(state, LinearLayout.LayoutParams(-2, px(64f)))
         row1.addView(title, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = px(20f) })
-        row1.addView(liveLabel, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = px(20f) })
-        col.addView(row1, LinearLayout.LayoutParams(-1, -2))
+        // 0.9.3 (Figma 2.1): la hora del directo va centrada sobre la marca EN DIRECTO (acaba 3 px sobre la fila de la barra)
+        val row1f = FrameLayout(c).apply { clipChildren = false }
+        row1f.addView(row1, LayoutParams(-1, px(64f)))
+        row1f.addView(liveLabel, LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { bottomMargin = px(3f) })
+        col.addView(row1f, LinearLayout.LayoutParams(-1, px(64f)))
         bar.clipChildren = false
         bar.addView(track, LayoutParams(-1, px(8f)).apply { topMargin = px(24f) })
         bar.addView(seen, LayoutParams(-1, px(8f)).apply { topMargin = px(24f) })
@@ -65,19 +85,21 @@ class LiveShiftView(c: Context, private val vod: Boolean = false) : FrameLayout(
         bar.addView(liveMark, LayoutParams(px(6f), px(40f)).apply { topMargin = px(8f) })
         bar.addView(knob, LayoutParams(px(36f), px(36f)).apply { topMargin = px(10f) })
         col.addView(bar, LinearLayout.LayoutParams(-1, px(56f)).apply { topMargin = px(18f) })
-        val row3 = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        row3.addView(start, LinearLayout.LayoutParams(-2, -2))
-        row3.addView(View(c), LinearLayout.LayoutParams(0, 1, 1f))
-        row3.addView(center, LinearLayout.LayoutParams(-2, -2))
-        row3.addView(View(c), LinearLayout.LayoutParams(0, 1, 1f))
-        row3.addView(end, LinearLayout.LayoutParams(-2, -2))
-        col.addView(row3, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(18f) })
+        // 0.9.3 (Figma 2.1): inicio a la izquierda, fin a la derecha y la hora de la posición centrada bajo el marcador
+        val row3 = FrameLayout(c)
+        row3.addView(start, LayoutParams(-2, -2, Gravity.START))
+        row3.addView(end, LayoutParams(-2, -2, Gravity.END))
+        row3.addView(center, LayoutParams(-2, -2, Gravity.START))
+        col.addView(row3, LinearLayout.LayoutParams(-1, px(34f)).apply { topMargin = px(18f) })
         val row4 = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; clipChildren = false; clipToPadding = false }
         goLive.primary = true // Figma 2.1: «Ir al directo» es la acción principal (blanco); ▼ la lanza
         row4.addView(goLive, LinearLayout.LayoutParams(-2, px(64f)))
         row4.addView(fromStart, LinearLayout.LayoutParams(-2, px(64f)).apply { leftMargin = px(20f) })
-        row4.addView(hints, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = px(20f + 24f) })
-        col.addView(row4, LinearLayout.LayoutParams(-2, px(100f)).apply { topMargin = px(18f - 18f) })
+        row4.addView(hints, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = px(20f + 24f + 20f) })
+        row4.addView(hintsRew, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = px(20f + 24f + 20f) })
+        row4.addView(hintsFf, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = px(20f + 24f + 20f) })
+        row4.addView(hintsU7d, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = px(20f + 24f + 20f) })
+        col.addView(row4, LinearLayout.LayoutParams(-2, px(100f)).apply { topMargin = px(18f) })
         if (vod) { liveLabel.visibility = GONE; liveMark.visibility = GONE; seen.visibility = GONE; goLive.visibility = GONE; state.visibility = GONE }
         addView(col, LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(px(V092.SAFE_X), 0, px(V092.SAFE_X), px(V092.SAFE_Y)) })
         bar.addOnLayoutChangeListener { _, l, _, r, _, ol, _, or_, _ -> if (r - l != or_ - ol) post { place() } }
@@ -86,7 +108,16 @@ class LiveShiftView(c: Context, private val vod: Boolean = false) : FrameLayout(
     /** Estado de la píldora izquierda: «En pausa», «Retroceso ×4», «Avance ×2»… */
     fun setState(label: String, iconRes: Int) { state.setLabel(label); state.setIconRes(iconRes) }
 
+    /** 0.9.3: velocidad de avance (+) o retroceso (−); 0 = pausa/reproducción. Cambia las pistas como el Figma 2.2 / 2.3. */
+    fun setTrick(t: Int) {
+        hintsU7d.visibility = if (t == 0 && u7dMode && !u7dPaused) VISIBLE else GONE
+        hints.visibility = if (t == 0 && !(u7dMode && !u7dPaused)) VISIBLE else GONE
+        hintsRew.visibility = if (t < 0) VISIBLE else GONE
+        hintsFf.visibility = if (t > 0) VISIBLE else GONE
+    }
+
     fun bind(lcn: Int?, channelName: String, programTitle: String, startMs: Long, endMs: Long, wallMs: Long) {
+        if (u7dMode) setU7dMode(false)
         lastLcn = lcn; lastName = channelName; lastStart = startMs; lastEnd = endMs; lastWall = wallMs
         title.text = programTitle
         render()
@@ -99,9 +130,40 @@ class LiveShiftView(c: Context, private val vod: Boolean = false) : FrameLayout(
         posFrac = ((lastWall - lastStart).toFloat() / d).coerceIn(0f, 1f)
         liveFrac = ((now - lastStart).toFloat() / d).coerceIn(0f, 1f)
         start.text = Ui.hm(lastStart); end.text = Ui.hm(lastEnd)
-        liveLabel.text = "EN DIRECTO " + Ui.hm(now)
-        val behind = ((now - lastWall) / 60_000L).toInt()
-        center.text = Ui.hm(lastWall) + if (behind >= 1) " · $behind min por detrás del directo" else " · En directo"
+        liveLabel.text = Ui.hm(now) // 0.9.3 (Figma 2.1): solo la hora, sobre la marca
+        center.text = Ui.hm(lastWall)
+        place()
+    }
+
+    private fun setU7dMode(on: Boolean) {
+        u7dMode = on
+        val lv = if (on || vod) GONE else VISIBLE
+        liveLabel.visibility = lv; liveMark.visibility = lv; seen.visibility = lv
+        goLive.setLabel(if (on) "Volver al directo" else "Ir al directo")
+        // Figma 3.5b: «Desde el principio» es la acción principal (blanca, ▼); en el directo lo es «Ir al directo»
+        goLive.primary = !on; fromStart.primary = on
+        if (!on) removeCallbacks(u7dTick)
+    }
+
+    /** 0.9.3 (Figma 3.5b): Últimos 7 días · cadena en la píldora, título, 00:00 … duración y la posición bajo el marcador. */
+    fun bindU7d(channelName: String, programTitle: String, posMs: Long, durMs: Long, trick: Int, paused: Boolean) {
+        if (!u7dMode) setU7dMode(true)
+        u7dPaused = paused
+        lastWall = 0L; removeCallbacks(lagTick)
+        when {
+            trick < 0 -> setState("Retroceso ×" + (-trick), R.drawable.ic_rew)
+            trick > 0 -> setState("Avance ×" + trick, R.drawable.ic_ff)
+            else -> setState("Últimos 7 días · $channelName", R.drawable.ic_history)
+        }
+        setTrick(trick)
+        title.text = programTitle
+        setU7dPos(posMs, durMs)
+        removeCallbacks(u7dTick); postDelayed(u7dTick, 1000)
+    }
+
+    private fun setU7dPos(posMs: Long, durMs: Long) {
+        start.text = Ui.clock(0); end.text = Ui.clock(durMs); center.text = Ui.clock(posMs)
+        posFrac = if (durMs > 0) (posMs.toFloat() / durMs).coerceIn(0f, 1f) else 0f
         place()
     }
 
@@ -118,6 +180,10 @@ class LiveShiftView(c: Context, private val vod: Boolean = false) : FrameLayout(
         pos.scaleX = posFrac; seen.scaleX = liveFrac
         knob.translationX = (w * posFrac - px(18f)).coerceIn(0f, (w - px(36f)).toFloat())
         liveMark.translationX = (w * liveFrac - px(3f)).coerceIn(0f, (w - px(6f)).toFloat())
+        fun mw(v: View) = if (v.width > 0) v.width else { v.measure(0, 0); v.measuredWidth }
+        val cw = mw(center); val lw = mw(liveLabel)
+        center.translationX = (w * posFrac - cw / 2f).coerceIn(0f, (w - cw).toFloat())
+        liveLabel.translationX = (w * liveFrac - lw / 2f).coerceIn(0f, (w - lw).toFloat())
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) { super.onLayout(changed, l, t, r, b); place() }
@@ -133,6 +199,6 @@ class LiveShiftView(c: Context, private val vod: Boolean = false) : FrameLayout(
 
     private val hider = Runnable { animate().cancel(); animate().alpha(0f).setDuration(V092.FOCUS_OUT_MS).withEndAction { visibility = GONE }.start() }
     fun hideAfter(ms: Long) { removeCallbacks(hider); postDelayed(hider, ms) }
-    fun hideNow() { removeCallbacks(hider); removeCallbacks(lagTick); animate().cancel(); visibility = GONE }
+    fun hideNow() { removeCallbacks(hider); removeCallbacks(lagTick); removeCallbacks(u7dTick); animate().cancel(); visibility = GONE }
     override fun onDetachedFromWindow() { removeCallbacks(lagTick); super.onDetachedFromWindow() }
 }
