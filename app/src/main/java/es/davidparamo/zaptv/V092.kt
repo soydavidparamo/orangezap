@@ -36,7 +36,9 @@ object V092 {
     // movimiento (Sistema de foco, M4)
     const val FOCUS_IN_MS = 160L
     const val FOCUS_OUT_MS = 120L
-    const val SCALE_BUTTON = 1.06f
+    // 0.9.3: los botones y chips enfocados no crecen (en todos los marcos del Figma 0.9.2 miden lo mismo con y sin foco;
+    // ninguna nota pide escala para ellos). Solo crecen las tarjetas (1,12) y las filas de lista (1,02).
+    const val SCALE_BUTTON = 1f
     const val SCALE_CARD = 1.12f
     const val SCALE_ROW = 1.02f
     /** M10: paneles interactivos se cierran tras 12 s sin teclas. */
@@ -123,7 +125,7 @@ class ChipV(c: Context, label: String) : LinearLayout(c) {
     init {
         orientation = VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
         setPadding(V092.px(c, 28f), V092.px(c, 12f), V092.px(c, 28f), V092.px(c, 8f))
-        addView(this.label)
+        addView(this.label, LayoutParams(-2, -2)) // 0.9.3: ancho propio (con MATCH_PARENT medía el ancho del indicador, 40 px)
         addView(bar, LayoutParams(V092.px(c, 40f), V092.px(c, 5f)).apply { topMargin = V092.px(c, 6f) })
         isFocusable = true; isClickable = true
         V092.focusAnim(this, V092.SCALE_BUTTON) { paint() }
@@ -221,20 +223,22 @@ class AvisoView(c: Context) : LinearLayout(c) {
         if (hintAction != null) hint.actionText.text = hintAction
         text.text = msg
     }
+    /** 0.9.3 (Figma 4.4a): el indicador de la pastilla de carga de Bajo demanda es naranja. */
+    fun spinnerColor(col: Int) { (spin as android.widget.ProgressBar).indeterminateTintList = android.content.res.ColorStateList.valueOf(col) }
 }
 
 /**
  * Patrón de error 0.9.2 (6.4 / 5.3): icono 72 px, título Bold 36 px (1,2), detalle Regular 28 px blanco 80 % (1,3),
  * 12 px, acciones (hueco 20 px, foco inicial en la primera) y nota Regular 24 px tenue. Ancho 1100 px, centrado.
  */
-class ErrorPattern(c: Context, title: String, detail: String, footnote: String?) : LinearLayout(c) {
+class ErrorPattern(c: Context, title: String, detail: String, footnote: String?, iconRes: Int = R.drawable.ic_error) : LinearLayout(c) {
     val actions = LinearLayout(c)
     val titleView: TextView = V092.t(c, title, 36f, V092.TEXT, true, 1.2f).apply { gravity = Gravity.CENTER }
     val detailView: TextView = V092.t(c, detail, 28f, V092.W80, false, 1.3f).apply { gravity = Gravity.CENTER }
     init {
         orientation = VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
         val g = V092.px(c, 20f)
-        addView(V092.iconView(c, R.drawable.ic_error, 72f, V092.TEXT))
+        addView(V092.iconView(c, iconRes, 72f, V092.TEXT))
         addView(titleView, LayoutParams(-1, -2).apply { topMargin = g })
         addView(detailView, LayoutParams(-1, -2).apply { topMargin = g })
         actions.orientation = HORIZONTAL; actions.clipChildren = false; actions.clipToPadding = false

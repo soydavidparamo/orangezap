@@ -1694,7 +1694,12 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         val g = U7dGuideView(this, ch,
             onPlay = { c, p -> closePanel(); playCatchup(c, p) },
             onInfo = { status.show(it, autoClearMs = 3000) },
-            onClose = { closePanel() })
+            onClose = { closePanel() },
+            onChannel = { d -> // 0.9.3 (Figma 3.5): canal anterior/siguiente que ofrezca Últimos 7 días
+                val offered = channels.filter { CatchupStore.offered(this, it) }
+                val i = offered.indexOfFirst { it.id == ch.id }
+                if (offered.size > 1) { val n = offered[((if (i < 0) 0 else i) + d + offered.size) % offered.size]; closePanel(); openCatchup(n) }
+            })
         addPanel(g, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         Ui.fadeIn(g, 0f, 160)
         g.start()

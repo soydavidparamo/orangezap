@@ -53,7 +53,9 @@ object SecureStore {
 object OrangeAccount {
     private fun sp(c: Context) = c.getSharedPreferences("orange_account", Context.MODE_PRIVATE)
 
-    fun configured(c: Context) = sp(c).contains("user") && sp(c).contains("pass")
+    /** Solo para las capturas JVM (en layoutlib las preferencias no se pueden escribir). */
+    internal var testConfigured: Boolean? = null
+    fun configured(c: Context) = testConfigured ?: (sp(c).contains("user") && sp(c).contains("pass"))
     fun user(c: Context) = SecureStore.decrypt(sp(c).getString("user", null))
     fun pass(c: Context) = SecureStore.decrypt(sp(c).getString("pass", null))
     fun save(c: Context, user: String, pass: String) =

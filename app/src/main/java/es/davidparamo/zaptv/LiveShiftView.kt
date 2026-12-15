@@ -43,6 +43,8 @@ class LiveShiftView(c: Context, private val vod: Boolean = false) : FrameLayout(
     private val hintsFf = KeyHint.row(c, 20f, "OK" to "Ver desde aquí", "▶" to "Más rápido (×2 · ×4 · ×8)").apply { visibility = GONE }
     // 0.9.3 (Figma 3.5b 289-1788): reproducción de Últimos 7 días con la misma barra: «OK Pausa · ◀ ▶ −/+ 10 s»
     private val hintsU7d = KeyHint.row(c, 20f, "OK" to "Pausa", "◀ ▶" to "−/+ 10 s").apply { visibility = GONE }
+    // 0.9.3 (Figma 5.2 296-2010): OSD del reproductor VOD: «OK Reanudar · ◀ ▶ −/+ 10 s · Atrás Volver a la ficha»
+    private val hintsVod = KeyHint.row(c, 20f, "OK" to "Reanudar", "◀ ▶" to "−/+ 10 s", "Atrás" to "Volver a la ficha").apply { visibility = GONE }
     private var u7dMode = false
     private var u7dPaused = false
     /** Posición y duración del programa de Últimos 7 días (ms); la barra se refresca cada segundo mientras se ve. */
@@ -99,8 +101,10 @@ class LiveShiftView(c: Context, private val vod: Boolean = false) : FrameLayout(
         row4.addView(hintsRew, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = px(20f + 24f + 20f) })
         row4.addView(hintsFf, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = px(20f + 24f + 20f) })
         row4.addView(hintsU7d, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = px(20f + 24f + 20f) })
+        row4.addView(hintsVod, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = px(20f + 24f + 20f) })
         col.addView(row4, LinearLayout.LayoutParams(-2, px(100f)).apply { topMargin = px(18f) })
-        if (vod) { liveLabel.visibility = GONE; liveMark.visibility = GONE; seen.visibility = GONE; goLive.visibility = GONE; state.visibility = GONE }
+        // 0.9.3 (Figma 5.2): en VOD se ven la pastilla de estado («En pausa»), la barra con marcador y las horas; sin marca de directo
+        if (vod) { liveLabel.visibility = GONE; liveMark.visibility = GONE; seen.visibility = GONE; hints.visibility = GONE; hintsVod.visibility = VISIBLE; setVodNext(false) }
         addView(col, LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(px(V092.SAFE_X), 0, px(V092.SAFE_X), px(V092.SAFE_Y)) })
         bar.addOnLayoutChangeListener { _, l, _, r, _, ol, _, or_, _ -> if (r - l != or_ - ol) post { place() } }
     }
@@ -109,7 +113,16 @@ class LiveShiftView(c: Context, private val vod: Boolean = false) : FrameLayout(
     fun setState(label: String, iconRes: Int) { state.setLabel(label); state.setIconRes(iconRes) }
 
     /** 0.9.3: velocidad de avance (+) o retroceso (−); 0 = pausa/reproducción. Cambia las pistas como el Figma 2.2 / 2.3. */
+    /** 0.9.3 (Figma 5.2): «Siguiente episodio» (principal, foco inicial) en series; en películas «Desde el principio». */
+    fun setVodNext(has: Boolean) {
+        goLive.setLabel("Siguiente episodio"); goLive.setIconRes(R.drawable.ic_skip_next)
+        goLive.visibility = if (has) VISIBLE else GONE
+        goLive.primary = has; fromStart.primary = !has
+        (fromStart.layoutParams as? LinearLayout.LayoutParams)?.let { it.leftMargin = if (has) px(20f) else 0; fromStart.layoutParams = it }
+    }
+
     fun setTrick(t: Int) {
+        if (vod) return
         hintsU7d.visibility = if (t == 0 && u7dMode && !u7dPaused) VISIBLE else GONE
         hints.visibility = if (t == 0 && !(u7dMode && !u7dPaused)) VISIBLE else GONE
         hintsRew.visibility = if (t < 0) VISIBLE else GONE

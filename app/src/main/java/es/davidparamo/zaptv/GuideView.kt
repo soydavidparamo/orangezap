@@ -210,7 +210,7 @@ class GuideView(
         }
         // 0.9.3 (Figma 3.3 «Días»): fila recortada a 1089 px (x 96…1185) con Hoy centrado; la nota de días a la derecha, en y = 216
         header.addView(FrameLayout(c).apply {
-            clipChildren = false
+            clipChildren = true // 0.9.3: recorta la fila de días a su caja (sin esto las píldoras se pintaban fuera, bajo la nota y a la izquierda de x 80)
             addView(dayScroll, FrameLayout.LayoutParams(V092.px(c, 1089f + 16f), -2).apply { leftMargin = -V092.px(c, 16f) })
             addView(V092.t(c, "Últimos 7 días ◀  ·  Próximos días ▶", 24f, V092.DIM, false, 1.2f), FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.TOP).apply { topMargin = V092.px(c, 40f) })
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = -V092.px(c, 22f) })
@@ -450,7 +450,7 @@ class GuideView(
         val d = r.d
         dTitle.text = EpgStore.clean(d.title)
         dSub.text = subtitle(d); dSub.visibility = if (dSub.text.isEmpty()) GONE else VISIBLE
-        dMeta.text = "${CatchupStore.dayLong(d.start)}  ·  ${Ui.hm(d.start)} – ${Ui.hm(d.end)}  ·  ${CatchupStore.minutes(d.end - d.start)}"
+        dMeta.text = "${CatchupStore.dayLong(d.start)}  ·  ${Ui.hm(d.start)} – ${Ui.hm(d.end)}  ·  ${CatchupStore.span(d.end - d.start)}"
         val until = d.start + CatchupStore.WINDOW_MS
         dState.text = when (r.kind) {
             Kind.AIRING -> "En emisión · OK para verlo en directo"
@@ -471,9 +471,16 @@ class GuideView(
         val act = actions
         when (r.kind) {
             Kind.PAST -> { bMain.setLabel("Ver en Últimos 7 días"); bMain.setIconRes(R.drawable.ic_history); bMain.visibility = VISIBLE; bMain.enabledAction = r.ok } // Figma 3.3
-            Kind.AIRING -> { bMain.setLabel("Directo"); bMain.setIconRes(R.drawable.ic_play); bMain.visibility = VISIBLE; bMain.enabledAction = true }
+            // 0.9.3 (Figma 3.2 261-741): «Directo» con el icono live_tv; en emisión la ficha lleva Directo · Desde el principio · Grabar (sin estrella)
+            Kind.AIRING -> { bMain.setLabel("Directo"); bMain.setIconRes(R.drawable.ic_live); bMain.visibility = VISIBLE; bMain.enabledAction = true }
             Kind.FUTURE -> bMain.visibility = GONE
         }
+        bFav.visibility = if (r.kind == Kind.AIRING) GONE else VISIBLE
+        // 0.9.3 (Figma 3.2): PiP solo si este canal puede ir en PiP; audio/subtítulos solo con una pista no predeterminada
+        // activa (el resto, desde Opciones 3.6 › Audio / Subtítulos)
+        bPip.visibility = if (r.kind == Kind.AIRING && act?.canPip(channel) == true) VISIBLE else GONE
+        bAudio.visibility = if (r.kind == Kind.AIRING && act?.audioBadge(channel) != null) VISIBLE else GONE
+        bSubs.visibility = if (r.kind == Kind.AIRING && act?.subsBadge(channel) != null) VISIBLE else GONE
         bRestart.visibility = if (act != null && r.kind == Kind.AIRING) VISIBLE else GONE
         bRestart.enabledAction = act != null && r.kind == Kind.AIRING && act.canRestart(channel, p)
         bRecord.visibility = if (act != null && r.kind != Kind.PAST) VISIBLE else GONE

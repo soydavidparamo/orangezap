@@ -88,8 +88,8 @@ class OptionsView(private val a: android.content.Context, title: String = "Opcio
         v.setOnFocusChangeListener { _, f ->
             render(r, f)
             v.animate().cancel()
-            // Figma 3.6: la fila enfocada no crece (616 px, solo relleno blanco)
-            v.animate().scaleX(1f).scaleY(1f).alpha(1f).translationX(0f).translationY(0f).setStartDelay(0).setDuration(if (f) V092.FOCUS_IN_MS else V092.FOCUS_OUT_MS)
+            // Figma 3.6 (nota 290-1818 #1/#2): fila enfocada = relleno blanco, texto negro, escala 1,02
+            v.animate().scaleX(if (f) V092.SCALE_ROW else 1f).scaleY(if (f) V092.SCALE_ROW else 1f).alpha(1f).translationX(0f).translationY(0f).setStartDelay(0).setDuration(if (f) V092.FOCUS_IN_MS else V092.FOCUS_OUT_MS)
                 .setInterpolator(Ui.FOSI).start()
             if (f) scroller.post {
                 val y = (v.top - (scroller.height - v.height) / 2).coerceIn(0, (list.height - scroller.height).coerceAtLeast(0))

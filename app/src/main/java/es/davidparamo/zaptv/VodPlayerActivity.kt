@@ -30,9 +30,7 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
     private lateinit var surface: SurfaceView
     private var player: OttPlayer? = null
     private lateinit var shift: LiveShiftView
-    private lateinit var pill: SeekOsd
-    private lateinit var loading: LinearLayout
-    private lateinit var loader: LoadingBar
+    private lateinit var loading: VodLoadingView
     private lateinit var center: TextView
     /** 0.8.26 (B22): velo negro opaco sobre el SurfaceView hasta el primer fotograma real. */
     private lateinit var veil: View
@@ -60,7 +58,8 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         videoId = intent.getStringExtra("id") ?: ""
         // 0.8.22: reanuda donde se dejó (fila «En curso»)
-        resumeAt = VodResume.positionOf(this, videoId)
+        // 0.9.3 (Figma 4.5): «Desde el principio» empieza en 0 aunque haya progreso
+        resumeAt = if (intent.getBooleanExtra("fromStart", false)) 0L else VodResume.positionOf(this, videoId)
         val series = clean(intent.getStringExtra("series") ?: intent.getStringExtra("title") ?: "")
         val episode = clean(intent.getStringExtra("episode") ?: "")
         fullTitle = clean(intent.getStringExtra("title") ?: "").ifBlank { listOf(series, episode).filter { it.isNotBlank() }.joinToString(" · ") }
@@ -80,31 +79,19 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
         // el bloque de carga al avanzar solo el audio, quedaban ~2 s de negro arriba y una franja de vídeo abajo.
         veil = View(c).apply { setBackgroundColor(android.graphics.Color.BLACK) }
         root.addView(veil, FrameLayout.LayoutParams(-1, -1))
-        // carga (Figma 54-1019): barra + "Cargando…", 12 dp, título 16 sp y episodio 13 sp
-        loader = LoadingBar(c)
-        loading = LinearLayout(c).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-            setBackgroundColor(0xFF000000.toInt())
-            addView(loader, LinearLayout.LayoutParams(-2, -2))
-            addView(Ui.text(c, series, 16f, Ui.TEXT, true).apply { gravity = Gravity.CENTER; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; visibility = if (series.isBlank()) View.GONE else View.VISIBLE },
-                LinearLayout.LayoutParams(-2, -2).apply { topMargin = c.dp(12) })
-            addView(Ui.text(c, episode, 13f, Ui.TEXT, true).apply { gravity = Gravity.CENTER; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; visibility = if (episode.isBlank()) View.GONE else View.VISIBLE },
-                LinearLayout.LayoutParams(-2, -2).apply { topMargin = c.dp(12) })
-            setPadding(c.dp(40), 0, c.dp(40), 0)
-        }
-        loading.gravity = Gravity.CENTER
+        // 0.9.3 (Figma 5.1 296-1989): negro, indicador naranja 40 px, título Bold 44 y episodio Bold 28 (bloque en y 420)
+        loading = VodLoadingView(c, series, episode)
         root.addView(loading, FrameLayout.LayoutParams(-1, -1))
         // error: texto central (16 sp Bold), como hasta ahora
         center = Ui.text(c, "", 16f, Ui.TEXT, true).apply { gravity = Gravity.CENTER; setPadding(c.dp(40), 0, c.dp(40), 0); visibility = View.GONE }
         root.addView(center, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
         // controles (Figma 54-1021): marco de 162 dp anclado abajo que sobresale 9 dp
+        // 0.9.3 (Figma 5.2 296-2010): el OSD es la barra de pausa en x 96 / y 718 (zona segura 96/54), con «En pausa»,
+        // «Siguiente episodio» (series, principal) y «Desde el principio»
         shift = LiveShiftView(c, vod = true)
-        root.addView(shift, FrameLayout.LayoutParams(-1, c.dp(162), Gravity.BOTTOM).apply { bottomMargin = -c.dp(9) })
+        root.addView(shift, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         shift.bindVod(fullTitle, 0, 0)
-        // pastilla 28-1002 en la posición fija del directo (PlayerActivity.pillOverLiveShift): 437 dp desde la izquierda,
-        // 107 dp sobre el borde inferior, 33 dp de alto
-        pill = SeekOsd(c).apply { compactWhen = { true }; setFixed(true) }
-        root.addView(pill, FrameLayout.LayoutParams(-2, c.dp(33), Gravity.BOTTOM or Gravity.START).apply { leftMargin = c.dp(437); bottomMargin = c.dp(107) })
+        shift.setVodNext(queueIds.isNotEmpty())
         setContentView(root)
     }
 
@@ -217,16 +204,16 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
 
     private fun showLoading() {
         phase = Phase.LOADING
-        loading.animate().cancel(); loading.alpha = 1f; loading.visibility = View.VISIBLE; loader.start()
+        loading.animate().cancel(); loading.alpha = 1f; loading.visibility = View.VISIBLE; loading.start()
         if (loading.parent == null) root.addView(loading, FrameLayout.LayoutParams(-1, -1))
         center.visibility = View.GONE
         veil.visibility = View.VISIBLE
-        shift.hideNow(); pill.out()
+        shift.hideNow()
     }
 
     private fun hideLoading() {
         // 0.8.25: se quita del árbol (GONE dejaba el último fotograma en el compositor HDMI)
-        loader.stop()
+        loading.stop()
         loading.animate().cancel()
         (loading.parent as? android.view.ViewGroup)?.removeView(loading)
         loading.visibility = View.GONE
@@ -234,21 +221,37 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
         root.invalidate()
     }
 
-    /** Controles y pastilla juntos; se van a los 4 s salvo en pausa. [icon] = icono de la pastilla (por defecto pausa/play). */
-    private val hideOsd = Runnable { if (!paused) { shift.hideAfter(0); pill.out() } }
-    private val pillState = Runnable { if (ready && shift.showing) pill.show(stateIcon(), "", null, sticky = true, crossfade = false) }
-    // 0.8.26 (B22): en reproducción se muestra pausa (la acción), en pausa se muestra play. Antes estaba al revés.
-    private fun stateIcon() = if (paused) R.drawable.ic_play else R.drawable.ic_pause
+    /** 0.9.3 (Figma 5.2): OSD = barra de pausa con su pastilla de estado; se oculta 4,5 s después de reanudar (M10). */
+    private val hideOsd = Runnable { if (!paused) shift.hideAfter(0) }
     private fun showOsd(icon: Int = 0, label: String = "") {
         if (!ready) return
         player?.let { p -> val d = p.durationMs(); if (d > 0) shift.bindVod(fullTitle, p.positionMs(), d) }
+        if (icon != 0) shift.setState(label, icon)
+        else if (paused) shift.setState("En pausa", R.drawable.ic_pause) else shift.setState("Reproduciendo", R.drawable.ic_play)
         shift.showNow()
-        ui.removeCallbacks(pillState)
-        if (icon != 0) { pill.show(icon, label, null, sticky = true); ui.postDelayed(pillState, 1200) }
-        else pill.show(stateIcon(), "", null, sticky = true)
         ui.removeCallbacks(hideOsd)
-        if (!paused) ui.postDelayed(hideOsd, 4000)
+        if (!paused) ui.postDelayed(hideOsd, 4500)
     }
+
+    // 0.9.3: cola de episodios siguientes de la temporada (la pasa la ficha de serie)
+    private val queueIds by lazy { intent.getStringArrayExtra("queueIds")?.toList() ?: emptyList() }
+    private fun playNext() {
+        val ids = queueIds; if (ids.isEmpty()) return
+        val eps = intent.getStringArrayExtra("queueEps")?.toList() ?: emptyList()
+        val imgs = intent.getStringArrayExtra("queueImgs")?.toList() ?: emptyList()
+        val svcs = intent.getStringArrayExtra("queueSvc")?.toList() ?: emptyList()
+        val series = clean(intent.getStringExtra("series") ?: "")
+        val ep = eps.getOrElse(0) { "" }
+        Log.i(VodActivity.TAG, "VOD siguiente episodio: " + ids[0] + " " + ep)
+        val next = android.content.Intent(this, VodPlayerActivity::class.java).putExtra("id", ids[0]).putExtra("title", series + " · " + ep)
+            .putExtra("series", series).putExtra("episode", ep).putExtra("img", imgs.getOrNull(0)?.ifBlank { null })
+            .putExtra("sec", intent.getStringExtra("sec")).putExtra("key", intent.getStringExtra("key"))
+            .putStringArrayListExtra("svc", ArrayList(svcs.getOrElse(0) { "" }.split(',').filter { it.isNotBlank() }))
+            .putExtra("queueIds", ids.drop(1).toTypedArray()).putExtra("queueEps", eps.drop(1).toTypedArray())
+            .putExtra("queueImgs", imgs.drop(1).toTypedArray()).putExtra("queueSvc", svcs.drop(1).toTypedArray())
+        startActivity(next); finish(); overridePendingTransition(0, 0)
+    }
+    private fun restart() { player?.seekTo(0); if (paused) { paused = false; player?.setPaused(false) }; showOsd() }
 
     override fun onOttReady() {
         markReady("primer fotograma")
@@ -274,7 +277,7 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
             else -> m
         }
         hideLoading(); phase = Phase.ERROR
-        ready = false; ui.removeCallbacks(hideOsd); ui.removeCallbacks(pillState); ui.removeCallbacks(readyWatch); shift.hideNow(); pill.out()
+        ready = false; ui.removeCallbacks(hideOsd); ui.removeCallbacks(readyWatch); shift.hideNow()
         // 0.9.2.1: Figma 5.3 «VOD no se puede reproducir: error con salida» (Reintentar · Volver a la ficha; OK largo = detalles)
         Log.w("ZapTV", "VOD error: $why")
         val err = ErrorPanel(this, "No se puede reproducir «$fullTitle»",
@@ -315,9 +318,14 @@ class VodPlayerActivity : Activity(), OttPlayer.Listener {
                 paused = when (event.keyCode) { KeyEvent.KEYCODE_MEDIA_PLAY -> false; KeyEvent.KEYCODE_MEDIA_PAUSE -> true; else -> !paused }
                 p?.setPaused(paused); showOsd(); Log.i("ZapTV-KEY", "VOD ${if (paused) "pausa" else "reanudar"}"); return true
             }
+            // 0.9.3 (Figma 5.2): ◀ ▶ −/+ 10 s
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> { p?.let { it.seekTo((it.positionMs() - 10_000).coerceAtLeast(0)) }; showOsd(R.drawable.ic_rew, "−10 s"); return true }
-            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { p?.let { it.seekTo(it.positionMs() + 30_000) }; showOsd(R.drawable.ic_ff, "+30 s"); return true }
-            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_INFO -> { showOsd(); return true }
+            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { p?.let { it.seekTo(it.positionMs() + 10_000) }; showOsd(R.drawable.ic_ff, "+10 s"); return true }
+            // ▼ = acción principal con la barra a la vista (Siguiente episodio en series, Desde el principio en películas); ▲ = Desde el principio
+            KeyEvent.KEYCODE_DPAD_DOWN -> { if (shift.showing) { if (queueIds.isNotEmpty()) playNext() else restart() } else showOsd(); return true }
+            KeyEvent.KEYCODE_DPAD_UP -> { if (shift.showing && queueIds.isNotEmpty()) restart() else showOsd(); return true }
+            KeyEvent.KEYCODE_MEDIA_NEXT -> { playNext(); return true }
+            KeyEvent.KEYCODE_INFO -> { showOsd(); return true }
         }
         return super.dispatchKeyEvent(event)
     }

@@ -67,21 +67,22 @@ class FigmaScreensTest {
     }
 
     @Test fun m_u7d_guia() {
-        seed()
+        seed(); login()
         val root = FrameLayout(c).apply { setBackgroundColor(0xFF080A10.toInt()); layoutParams = ViewGroup.LayoutParams(1920, 1080) }
         val a3 = ChannelStore.load(c).first { it.id == "a3" }
-        val g = U7dGuideView(c, a3, { _, _ -> }, { }, { })
+        val g = U7dGuideView(c, a3, { _, _ -> }, { }, { }, { })
         root.addView(g, FrameLayout.LayoutParams(-1, -1))
         val m = 60_000L
         val l = listOf(
-            EpgDetails.Detail(now - 222 * m, now - 147 * m, "La ruleta de la suerte", null, null, null),
-            EpgDetails.Detail(now - 147 * m, now - 87 * m, "Antena 3 Noticias 1", null, null, null),
-            EpgDetails.Detail(now - 87 * m, now - 62 * m, "Deportes", null, null, null),
+            EpgDetails.Detail(now - 222 * m, now - 147 * m, "La ruleta de la suerte", null, "q1", null),
+            EpgDetails.Detail(now - 147 * m, now - 87 * m, "Antena 3 Noticias 1", null, "q2", null),
+            EpgDetails.Detail(now - 87 * m, now - 62 * m, "Deportes", null, "q3", null),
             EpgDetails.Detail(now - 62 * m, now - 32 * m, "El tiempo", null, null, null),
             EpgDetails.Detail(now - 32 * m, now + 33 * m, "Sueños de libertad - T3, E412", "Begoña y Andrés se enfrentan a la decisión más difícil desde que llegaron a la colonia, mientras Marta descubre una carta que lo cambia todo en la fábrica.", "p1", null))
         @Suppress("UNCHECKED_CAST") (field(g, "cache") as HashMap<Int, List<EpgDetails.Detail>>)[CatchupStore.DAYS - 1] = l
         g.start()
         (field(g, "rows") as List<*>).lastOrNull()?.let { it as View; it.isFocusableInTouchMode = true; it.requestFocus() }
+        centerFocused(root, g)
         dump(root, "M35")
         paparazzi.snapshot(root, "M35_render", 1000L)
     }
@@ -148,8 +149,95 @@ class FigmaScreensTest {
     }
     private fun removeLoader(v: Curtain) { (field(v, "loaderBox") as View).visibility = View.INVISIBLE }
 
+    // ---------------- 0.9.3: Bajo demanda (Figma 4.1–4.6, 5.1, 5.2) ----------------
+    private val synCine = "En 1972, un avión con un equipo de rugby uruguayo se estrella en los Andes. Los supervivientes deberán resistir el frío, el hambre y el aislamiento mientras esperan un rescate que nunca llega."
+    private val synDanger = "Capitán Man tiene un nuevo equipo de ayudantes superhéroes: el Equipo Danger. Él y Schwoz crean una falsa academia para enseñar a los niños a dominar sus superpoderes."
+    private fun vodRoot() = FrameLayout(c).apply { layoutParams = ViewGroup.LayoutParams(1920, 1080) }
+    private fun browseShot(v: VodBrowseView, ph: Int, title: String, meta: String, desc: String, name: String) {
+        val root = vodRoot(); root.addView(v, FrameLayout.LayoutParams(-1, -1))
+        v.featured.setBackgroundColor(ph); v.featured.label.text = "Imagen destacada (Orange)"; v.featured.label.visibility = View.VISIBLE
+        val rows = (0 until v.rowsCol.childCount).map { v.rowsCol.getChildAt(it) as PosterRow }
+        rows.forEach { r -> r.cards().forEach { it.onFocus = null } }
+        rows[0].cards()[0].requestFocus()
+        v.setHero(title, meta, desc, null)
+        dump(root, name)
+        paparazzi.snapshot(root, name + "_render", 1000L)
+    }
+    private fun items(kind: Char, vararg t: String) = t.mapIndexed { i, s -> VodItem(kind, "id$i$s", s) }
+
+    @Test fun q_cine() {
+        val v = VodBrowseView(c, 'C')
+        v.setCurso((1..6).map { VodResume.Entry("M:$it", 'C', "v$it", "Película a medias $it", "", "", null, emptyList(), 45 * 60_000L, 100 * 60_000L, 0L) })
+        v.addRow("Estrenos", items('M', "Estreno 1", "Estreno 2", "Estreno 3", "Estreno 4", "Estreno 5", "Estreno 6"))
+        browseShot(v, 0xFF5A3426.toInt(), "La sociedad de la nieve", "2024  ·  2 h 8 min  ·  Acción  ·  +12", synCine, "Q41")
+    }
+    @Test fun q_series() {
+        val v = VodBrowseView(c, 'S')
+        v.addRow("Crimen y thriller", items('S', "Equipo Danger", "Star Trek: Short Treks", "Malos", "Doctor Resurrección", "Colombo", "Doctor Who: Sombras", "Toda la verdad"))
+        v.addRow("Comedia", items('S', "A", "B", "C"))
+        browseShot(v, 0xFF26345A.toInt(), "Equipo Danger", "2020  ·  Serie  ·  3 temporadas", synDanger, "Q42")
+    }
+    @Test fun q_deportes() {
+        val v = VodBrowseView(c, 'D')
+        v.addRow("Fútbol", items('M', "Resumen de la jornada", "Previa del derbi", "Goles de la semana", "Entrevista", "Rueda de prensa", "Lo mejor del mes"))
+        v.addRow("Motor", items('M', "A", "B", "C"))
+        browseShot(v, 0xFF24503A.toInt(), "Resumen de la jornada", "2025  ·  52 min  ·  Deportes  ·  Fútbol",
+            "Los goles y las mejores jugadas de la jornada, con análisis y entrevistas a pie de campo.", "Q43")
+    }
+    @Test fun r_cargando() {
+        val root = vodRoot(); val v = VodBrowseView(c, 'D'); root.addView(v, FrameLayout.LayoutParams(-1, -1))
+        v.showSkeleton(); v.showLoadingNotice()
+        dump(root, "R44a"); paparazzi.snapshot(root, "R44a_render", 1000L)
+    }
+    @Test fun r_vacio() {
+        val root = vodRoot(); val v = VodBrowseView(c, 'D'); root.addView(v, FrameLayout.LayoutParams(-1, -1))
+        v.showEmpty("Ahora no hay deportes bajo demanda", "Tu oferta de Orange no tiene deportes bajo demanda en este momento. Puedes mirar Cine o Series, o volver al directo.",
+            listOf(Triple("Ir a Cine", R.drawable.ic_grid) { }, Triple("Ir a Series", R.drawable.ic_grid) { }, Triple("Volver al directo", R.drawable.ic_live) { }))
+        v.empty!!.actions.getChildAt(0).requestFocus()
+        dump(root, "R44b"); paparazzi.snapshot(root, "R44b_render", 1000L)
+    }
+    @Test fun s_pelicula() {
+        val root = vodRoot()
+        val item = VodItem('M', "m1", "La sociedad de la nieve", "En 1972, un avión con un equipo de rugby uruguayo se estrella en plena cordillera de los Andes. Atrapados a más de 3.500 metros, entre la nieve y un frío extremo, los supervivientes luchan por mantenerse con vida mientras esperan un rescate que nunca llega.",
+            year = 2024, durMin = 128, genre = "Acción", rating = "12")
+        val v = VodDetailView(c, 'C', item, 62 * 60_000L, false)
+        root.addView(v, FrameLayout.LayoutParams(-1, -1))
+        v.featured.setBackgroundColor(0xFF5A3426.toInt()); v.featured.label.text = "Imagen de la película (Orange)"; v.featured.label.visibility = View.VISIBLE
+        v.focusFirst()
+        dump(root, "S45"); paparazzi.snapshot(root, "S45_render", 1000L)
+    }
+    @Test fun s_serie() {
+        val root = vodRoot()
+        val item = VodItem('S', "s1", "Equipo Danger", synDanger, year = 2020, rating = "7")
+        val v = VodDetailView(c, 'S', item, 0L, false)
+        root.addView(v, FrameLayout.LayoutParams(-1, -1))
+        v.featured.setBackgroundColor(0xFF26345A.toInt()); v.featured.label.text = "Imagen de la serie (Orange)"; v.featured.label.visibility = View.VISIBLE
+        v.setSeasons(listOf(Triple("t1", "Temporada 1", 1), Triple("t2", "Temporada 2", 2), Triple("t3", "Temporada 3", 3)))
+        // Figma: E1 con «Te quedaste en el minuto 6» y la barra al 45 %
+        v.resumeOf = { id -> if (id == "e1") VodResume.Entry("S:s1", 'S', "e1", "", "Equipo Danger", "", null, emptyList(), 6 * 60_000L + 5_000L, 13 * 60_000L + 30_000L, 0L) else null }
+        val names = listOf("El Equipo Danger despierta", "Ray se vuelve Roy", "Di mi nombre", "La noche de los villanos")
+        v.setEpisodes((1..20).map { VodItem('M', "e$it", names.getOrElse(it - 1) { "Episodio $it" }, season = 1, episode = it, durMin = 23) })
+        dump(root, "S46"); paparazzi.snapshot(root, "S46_render", 1000L)
+    }
+    @Test fun t_cargando() {
+        val root = vodRoot()
+        root.addView(VodLoadingView(c, "Equipo Danger", "T1 E1 · El Equipo Danger despierta"), FrameLayout.LayoutParams(-1, -1))
+        dump(root, "T51"); paparazzi.snapshot(root, "T51_render", 1000L)
+    }
+    @Test fun t_osd() {
+        val root = stage("Vídeo bajo demanda (placeholder)")
+        val v = LiveShiftView(c, vod = true)
+        root.addView(v, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        v.setVodNext(true); v.setState("En pausa", R.drawable.ic_pause)
+        v.bindVod("Equipo Danger · T1 E1 · El Equipo Danger despierta", 6 * 60_000L + 42_000L, 23 * 60_000L + 10_000L)
+        v.shown()
+        dump(root, "T52"); paparazzi.snapshot(root, "T52_render", 1000L)
+    }
+
     @Test fun o_ajustes() {
         seed()
+        // Figma 3.7: la miniguía aparece apagada (estado del ejemplo, «off con foco»)
+        Prefs.testOverlay = false
         val root = FrameLayout(c).apply { layoutParams = ViewGroup.LayoutParams(1920, 1080) }
         val v = SettingsView(c, { }, { }, { })
         root.addView(v, FrameLayout.LayoutParams(-1, -1))
@@ -296,6 +384,10 @@ class FigmaScreensTest {
     }
 
     /** Árbol de vistas con posición absoluta y tamaño en px (para medir contra el Figma). */
+    /** Sesión de Orange TV iniciada (como en los marcos 3.3 / 3.5 del Figma): solo marca las credenciales como guardadas. */
+    private fun login() { OrangeAccount.testConfigured = true }
+    @org.junit.After fun logout() { OrangeAccount.testConfigured = null; Prefs.testOverlay = null }
+
     private fun dump(root: View, name: String) {
         root.measure(View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY))
         root.layout(0, 0, 1920, 1080)
@@ -316,22 +408,32 @@ class FigmaScreensTest {
 
     private fun field(o: Any, n: String): Any { val f = o.javaClass.getDeclaredField(n); f.isAccessible = true; return f.get(o)!! }
 
-    /** B44: ficha de un programa de Últimos 7 días con textos largos (sinopsis, fecha y estado) en la guía G. */
+    /** Figma 3.2 (261-741): Guía con «Sueños de libertad» en emisión enfocado (horas relativas a la hora real del test). */
     @Test fun g_guia_ficha() {
+        seed()
         val root = FrameLayout(c).apply { setBackgroundColor(0xFF080A10.toInt()); layoutParams = ViewGroup.LayoutParams(1920, 1080) }
-        val chs = listOf(Channel("a3", "Antena 3 HD", 3, false), Channel("t5", "Telecinco HD", 5, false))
-        val g = GuideView(c, chs, chs[0], null, { _, _ -> }, { }, { }, { })
+        val chs = ChannelStore.load(c)
+        val a3 = chs.first { it.id == "a3" }
+        val acts = object : BannerActions {
+            override fun canRestart(ch: Channel, p: Program) = true
+            override fun restart(ch: Channel, p: Program) {}
+            override fun record(ch: Channel, p: Program) {}
+        }
+        val g = GuideView(c, chs, a3, acts, { _, _ -> }, { }, { }, { })
         root.addView(g, FrameLayout.LayoutParams(-1, -1))
-        (field(g, "dTitle") as android.widget.TextView).text = "Gran Hermano VIP"
-        (field(g, "dSub") as android.widget.TextView).text = "T9 E04 · Telecinco HD"
-        (field(g, "dMeta") as android.widget.TextView).text = "Jueves 10 de diciembre  ·  21:50 – 02:00  ·  4 h 10 min"
-        (field(g, "dState") as android.widget.TextView).text = "Disponible en Últimos 7 días hasta el jue 17 a las 21:50"
-        (field(g, "dDesc") as android.widget.TextView).text = "Los concursantes afrontan una nueva gala llena de sorpresas: nominaciones, la prueba semanal y la visita de un familiar que lo cambia todo en la casa. Además, la audiencia decide quién abandona el concurso esta noche en una expulsión muy reñida entre dos de los favoritos."
-        val bMain = field(g, "bMain") as ActionButton
-        bMain.setLabel("Ver"); bMain.visibility = View.VISIBLE
-        (field(g, "bRecord") as ActionButton).apply { visibility = View.VISIBLE; requiresAccount = true }
-        bMain.primary = true; bMain.scaleX = 1.06f; bMain.scaleY = 1.06f
-        (field(g, "bAudio") as ActionButton).setLabel("ES"); (field(g, "bSubs") as ActionButton).setLabel("ES")
+        val m = 60_000L; val s = now - 20 * m
+        @Suppress("UNCHECKED_CAST") (field(g, "cache") as HashMap<String, List<EpgDetails.Detail>>)["a3|0"] = listOf(
+            EpgDetails.Detail(s - 115 * m, s - 55 * m, "Antena 3 Noticias 1", null, "g1", null),
+            EpgDetails.Detail(s - 55 * m, s - 30 * m, "Deportes", null, "g2", null),
+            EpgDetails.Detail(s - 30 * m, s, "El tiempo", null, null, null),
+            EpgDetails.Detail(s, s + 65 * m, "Sueños de libertad - T3, E412", "Begoña y Andrés se enfrentan a la decisión más difícil desde que llegaron a la colonia, mientras Marta descubre una carta que lo cambia todo en la fábrica.", "g4", null),
+            EpgDetails.Detail(s + 65 * m, s + 245 * m, "Y ahora, Sonsoles", null, "g5", null),
+            EpgDetails.Detail(s + 245 * m, s + 305 * m, "Pasapalabra", null, "g6", null),
+            EpgDetails.Detail(s + 305 * m, s + 350 * m, "Antena 3 Noticias 2", null, "g7", null))
+        g.start()
+        (field(g, "rows") as List<*>).getOrNull(3)?.let { it as View; it.isFocusableInTouchMode = true; it.requestFocus() }
+        guideLayout(root, g); centerFocused(root, g)
+        dump(root, "G")
         paparazzi.snapshot(root, "G_render", 1000L)
     }
 
@@ -339,15 +441,25 @@ class FigmaScreensTest {
         val d0 = CatchupStore.dayStart(0); val h = 3_600_000L; val m = 60_000L
         fun x(hh: Int, mm: Int) = d0 + hh * h + mm * m
         return listOf(
-            EpgDetails.Detail(x(12, 45), x(14, 0), "La ruleta de la suerte", null, null, null),
-            EpgDetails.Detail(x(14, 0), x(15, 0), "Antena 3 Noticias 1", "Las noticias del mediodía con Sandra Golpe: la actualidad nacional e internacional, la última hora y el análisis de los temas del día, con deportes y el tiempo.", null, null),
-            EpgDetails.Detail(x(15, 0), x(15, 25), "Deportes", null, null, null),
+            EpgDetails.Detail(x(12, 45), x(14, 0), "La ruleta de la suerte", null, "p1", null),
+            EpgDetails.Detail(x(14, 0), x(15, 0), "Antena 3 Noticias 1", "Las noticias del mediodía con Sandra Golpe: la actualidad nacional e internacional, la última hora y el análisis de los temas del día, con deportes y el tiempo.", "p2", null),
+            EpgDetails.Detail(x(15, 0), x(15, 25), "Deportes", null, "p2", null),
             EpgDetails.Detail(x(15, 25), x(15, 55), "El tiempo", null, null, null),
-            EpgDetails.Detail(x(15, 55), x(17, 0), "Sueños de libertad - T3, E412", null, null, null),
-            EpgDetails.Detail(x(17, 0), x(20, 0), "Y ahora, Sonsoles", null, null, null),
-            EpgDetails.Detail(x(20, 0), x(21, 0), "Pasapalabra", null, null, null),
-            EpgDetails.Detail(x(21, 0), x(21, 45), "Antena 3 Noticias 2", null, null, null),
-            EpgDetails.Detail(x(21, 45), x(23, 0), "El hormiguero", null, null, null))
+            EpgDetails.Detail(x(15, 55), x(17, 0), "Sueños de libertad - T3, E412", null, "p4", null),
+            EpgDetails.Detail(x(17, 0), x(20, 0), "Y ahora, Sonsoles", null, "p5", null),
+            EpgDetails.Detail(x(20, 0), x(21, 0), "Pasapalabra", null, "p6", null),
+            EpgDetails.Detail(x(21, 0), x(21, 45), "Antena 3 Noticias 2", null, "p7", null),
+            EpgDetails.Detail(x(21, 45), x(23, 0), "El hormiguero", null, "p8", null))
+    }
+
+    /** Centra la fila enfocada en la lista como hace la guía en el aparato (Ui.afterLayout no llega a correr en layoutlib). */
+    private fun centerFocused(root: FrameLayout, g: View) {
+        root.measure(View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY))
+        root.layout(0, 0, 1920, 1080)
+        val sc = field(g, "scroller") as android.widget.ScrollView
+        val row = root.findFocus() ?: return
+        val max = (sc.getChildAt(0).height - sc.height).coerceAtLeast(0)
+        sc.scrollTo(0, (row.top - sc.height / 2 + row.height / 2).coerceIn(0, max))
     }
 
     /** layoutlib ejecuta los post antes del primer layout: se mide y se centra Hoy a mano, como hace markDay en el aparato. */
@@ -361,7 +473,7 @@ class FigmaScreensTest {
     }
 
     @Test fun l_guia_emitido() {
-        seed()
+        seed(); login()
         val root = FrameLayout(c).apply { setBackgroundColor(0xFF080A10.toInt()); layoutParams = ViewGroup.LayoutParams(1920, 1080) }
         val chs = ChannelStore.load(c)
         val a3 = chs.first { it.id == "a3" }
@@ -370,7 +482,8 @@ class FigmaScreensTest {
         @Suppress("UNCHECKED_CAST") (field(g, "cache") as HashMap<String, List<EpgDetails.Detail>>)["a3|0"] = guideDetails()
         g.start()
         (field(g, "rows") as List<*>).getOrNull(1)?.let { it as View; it.isFocusableInTouchMode = true; it.requestFocus() }
-        guideLayout(root, g)
+        guideLayout(root, g); centerFocused(root, g)
+        (field(g, "dSub") as android.widget.TextView).apply { text = "Informativo"; visibility = View.VISIBLE } // género del Figma (la EPG no lo trae)
         dump(root, "L33")
         paparazzi.snapshot(root, "L33_render", 1000L)
     }

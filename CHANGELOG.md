@@ -9,13 +9,21 @@ versionName 0.9.2.1 → 0.9.3; versionCode 48 → 49. Interfaz de la página Fig
 - **Miniguía e Inicio** ajustados al Figma (pestañas, fila, cabecera).
 - **Guía 3.3 / 3.4:** estado «Ya emitido · en Últimos 7 días hasta …» con «Ver en Últimos 7 días»; cabecera de canal enfocable (fondo blanco) con pistas «OK Ver canal · ◀ ▶ Canal · ▼ Programas»; píldoras de día de 65 px y nota «Últimos 7 días ◀ · Próximos días ▶»; esqueleto de carga de la ficha.
 - **Últimos 7 días 3.5 / 3.5b:** cabecera, píldoras y ficha con las medidas de la Guía, botones «Reproducir» y favorito; la reproducción U7D usa la barra de Pausa (LiveShiftView): OK = Pausa, ◀ ▶ −/+ 10 s, ▼ = Desde el principio, «Volver al directo».
-- **Opciones 3.6:** panel nuevo (filas 616×100, radio 20, foco blanco sin escala, nota y pistas). Quitados «Retroceder/Avanzar 30 s» e «Inicio ZapTV». Selectores de Audio/Subtítulos («La elegida lleva ✓») y Canal para PiP con el programa actual.
-- **Ajustes 3.7:** pantalla en dos columnas (840 px, ◀ ▶ cambia de columna), interruptores 72×40, Reloj (izquierda → centro → no), grupo «Avanzado» (tecla de OrangeZap, permisos). Quitados la lista de favoritos, la tecla extra y la línea Widevine.
+- **Opciones 3.6:** panel nuevo (filas 616×100, radio 20, foco blanco con escala 1,02 según la nota del Figma, nota y pistas). Quitados «Retroceder/Avanzar 30 s» e «Inicio ZapTV». Selectores de Audio/Subtítulos («La elegida lleva ✓») y Canal para PiP con el programa actual.
+- **Ajustes 3.7:** pantalla en dos columnas (840 px, ◀ ▶ cambia de columna), interruptores 72×40, Reloj (izquierda → centro → no), grupo «Avanzado» solo con «Tecla de OrangeZap» (no está en el Figma, pero es la única forma de cambiar la tecla); «Permisos del sistema» solo aparece si falta alguno y la reactivación PiP del KAON solo si está bloqueada. Quitados la lista de favoritos, la tecla extra y la línea Widevine.
 - **Cuenta 3.8:** formulario 1000 px, campos 80 px con anillo blanco, tarjeta de estado a la derecha; OK largo/INFO = detalles técnicos. Solo se registran las longitudes de las credenciales.
 - **6.3 Cortina de cambio de canal:** marca OrangeZap 60 px, «N · Canal» Bold 28 naranja, programa Bold 44, horario Bold 28 blanco 80 %.
 - **6.6 Confirmar grabación:** tarjeta 1100 px (borde blanco 20 %, radio 24), velo 60 %, «… Se guarda en tus grabaciones de Orange TV.», foco inicial en «Grabar programa».
 - **Interlineado exacto:** V092.t fija el alto de línea del Figma (setLineHeight).
-- Pendiente: Q 4.1–4.3, R 4.4, S 4.5/4.6, T 5.1/5.2 (VOD) siguen con la maqueta 0.9.2.1. No incluidos: iconos de edad B45 ni «versión S».
+- **VOD Q 4.1–4.3 (Cine, Series, Deportes):** VodBrowseView nuevo: cabecera «OrangeZap · Sección» y pistas, destacado 1060×700 con velos, título 60/meta/sinopsis con scroll vertical, filas de pósters 240×360 (foco 269×403, anillo 8 px, radio 16/18; episodios 384×216 → 430×242), barra de progreso, sin nombres de proveedor.
+- **R 4.4a / 4.4b:** esqueleto de carga y aviso «Cargando X…» a los 4 s; estado vacío con ErrorPattern (icono info, «Ir a …», «Volver al directo», «Atrás vuelve al inicio»). Icono ic_grid nuevo.
+- **S 4.5 / 4.6 (fichas):** película con título 68, sinopsis con fundido, «Te quedaste en …», Reanudar/Reproducir, «Desde el principio» (solo con progreso) y favorito; serie con chips de temporada, «N episodios», fila de episodios y pistas «◀ ▶ Episodio · ▲ Temporada · OK Ver · Atrás Volver». Favoritos VOD guardados en local; cola de episodios al reproductor.
+- **T 5.1 / 5.2 (reproductor VOD):** pantalla de carga negra (spinner naranja, título 44, «Cargando…» a los 4 s); OSD con la barra de Pausa en modo VOD: chip de estado (En pausa / Reproduciendo / −10 s / +10 s) que se oculta 4,5 s después de reanudar, ◀ ▶ −/+ 10 s (antes 30), ▼ = Siguiente episodio (o Desde el principio en películas), ▲ = Desde el principio en series, MEDIA_NEXT = siguiente, Atrás = volver a la ficha.
+- **Botones y chips sin escala:** el foco ya no los agranda un 6 % (V092.SCALE_BUTTON = 1); en el Figma no crecen (6.6 incluido).
+- **Últimos 7 días:** pista «◀ ▶ cambiar de canal» en la cabecera; la cabecera es enfocable y ◀ ▶ cambia a otro canal con U7D; ▼ va a los días. Duraciones exactas en horas como «1 h» (CatchupStore.span).
+- **Guía:** las píldoras de día se recortan en su contenedor; ficha en emisión con icono de directo, sin favorito, y PiP/Audio/Subtítulos solo cuando aplican (siguen en Opciones).
+- **Capturas Paparazzi:** 37 pantallas con datos de prueba iguales a los del Figma (sesión iniciada, género, días); ganchos de prueba OrangeAccount.testConfigured y Prefs.testOverlay (solo JVM).
+- No incluidos: iconos de edad B45 ni «versión S».
 
 ## 0.9.2.1 (versionCode 48) — 12 dic 2026 · branch v092 (desde beb16c1) · SIN instalar
 versionName sigue «0.9.2.1»; versionCode 47 → 48. Cierra lo que la vc47 dejó abierto.

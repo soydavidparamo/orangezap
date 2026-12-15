@@ -17,7 +17,9 @@ object Prefs {
     private fun sp(c: Context) = c.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
     /** Miniguía superpuesta sobre el directo de Orange (solo cuando se pulsa la tecla). */
-    fun overlayEnabled(c: Context) = sp(c).getBoolean("overlayEnabled", true)
+    /** Solo para las capturas JVM (en layoutlib las preferencias no se pueden escribir). */
+    internal var testOverlay: Boolean? = null
+    fun overlayEnabled(c: Context) = testOverlay ?: sp(c).getBoolean("overlayEnabled", true)
     fun setOverlayEnabled(c: Context, v: Boolean) = sp(c).edit().putBoolean("overlayEnabled", v).apply()
 
     /** ZapTV como pantalla principal: se abre al llegar a la home de Orange (tras arrancar o al pulsar HOME/Atrás). */

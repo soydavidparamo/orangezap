@@ -93,6 +93,8 @@ object CatchupStore {
         return when { t < d1 -> "hoy"; t < d2 -> "mañana"; else -> "el " + dayFmt.format(Date(t)).replace(".", "") }
     }
     fun dayLong(t: Long): String = cap(longFmt.format(Date(t)))
+    /** 0.9.3 (Figma 3.3): duración de la ficha; las horas exactas sin minutos («1 h»). */
+    fun span(ms: Long): String { val m = ((ms + 30_000) / 60_000).toInt(); return if (m >= 60 && m % 60 == 0) (m / 60).toString() + " h" else minutes(ms) }
     fun minutes(ms: Long): String { val m = ((ms + 30_000) / 60_000).toInt(); return if (m >= 60) "${m / 60} h ${"%02d".format(m % 60)} min" else "$m min" }
 }
 
@@ -109,7 +111,10 @@ class U7dGuideView(
     private val onPlay: (Channel, Program) -> Unit,
     private val onInfo: (String) -> Unit,
     private val onClose: () -> Unit,
+    /** 0.9.3 (Figma 3.5 «◀ ▶ cambiar de canal»): cabecera enfocable; ◀ ▶ pasa al canal anterior/siguiente con 7 días. */
+    private val onChannel: ((Int) -> Unit)? = null,
 ) : FrameLayout(context) {
+    private var chBoxRef: View? = null
     private val c = context
     private val ui = Handler(Looper.getMainLooper())
     private val days = (CatchupStore.DAYS - 1 downTo 0).toList() // índice de pastilla -> días atrás (6..0)
@@ -192,16 +197,30 @@ class U7dGuideView(
         val col = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(c.dp(48), V092.px(c, 48f), c.dp(48), c.dp(16)); clipChildren = false; clipToPadding = false }
         val logo = ChannelCard(c, channel, showNumber = false, radiusDp = 10f).apply { isFocusable = false; alpha = 1f; onFocusChangeListener = null }
         logo.load()
+        val u7dLbl = V092.t(c, "Últimos 7 días", 26f, V092.DIM, true)
+        val u7dName = V092.t(c, (channel.lcn?.let { "$it · " } ?: "") + channel.name, 48f, Ui.TEXT, true)
+        val u7dHint = V092.t(c, "◀ ▶ cambiar de canal", 24f, V092.DIM, true)
         val chBox = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = Ui.rounded(0x00000000, c.dpf(14f))
             setPadding(V092.px(c, 16f), V092.px(c, 12f), V092.px(c, 28f), V092.px(c, 12f)); minimumHeight = V092.px(c, 150f)
             addView(logo, LinearLayout.LayoutParams(c.dp(88), c.dp(50)))
             addView(LinearLayout(c).apply {
                 orientation = LinearLayout.VERTICAL
-                addView(V092.t(c, "Últimos 7 días", 26f, V092.DIM, true))
-                addView(V092.t(c, (channel.lcn?.let { "$it · " } ?: "") + channel.name, 48f, Ui.TEXT, true), LinearLayout.LayoutParams(-2, -2).apply { topMargin = V092.px(c, 4f) })
+                addView(u7dLbl)
+                addView(u7dName, LinearLayout.LayoutParams(-2, -2).apply { topMargin = V092.px(c, 4f) })
+                if (onChannel != null) addView(u7dHint, LinearLayout.LayoutParams(-2, -2).apply { topMargin = V092.px(c, 4f) })
             }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = V092.px(c, 28f) })
         }
+        if (onChannel != null) {
+            chBox.isFocusable = true; chBox.isFocusableInTouchMode = isInTouchMode
+            chBox.setOnFocusChangeListener { _, f ->
+                chBox.background = Ui.rounded(if (f) android.graphics.Color.WHITE else 0x00000000, c.dpf(14f))
+                u7dName.setTextColor(if (f) android.graphics.Color.BLACK else Ui.TEXT)
+                u7dLbl.setTextColor(if (f) V092.ON_FOCUS_DIM else V092.DIM); u7dHint.setTextColor(if (f) V092.ON_FOCUS_DIM else V092.DIM)
+            }
+        }
+        chBoxRef = chBox
         val head = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL; clipChildren = false
             addView(chBox, LinearLayout.LayoutParams(-2, -2))
@@ -379,7 +398,7 @@ class U7dGuideView(
         val d = r.d
         dTitle.text = EpgStore.clean(d.title)
         dSub.text = subtitle(d); dSub.visibility = if (dSub.text.isEmpty()) GONE else VISIBLE
-        dMeta.text = "${CatchupStore.dayLong(d.start)}  ·  ${Ui.hm(d.start)} – ${Ui.hm(d.end)}  ·  ${CatchupStore.minutes(d.end - d.start)}"
+        dMeta.text = "${CatchupStore.dayLong(d.start)}  ·  ${Ui.hm(d.start)} – ${Ui.hm(d.end)}  ·  ${CatchupStore.span(d.end - d.start)}"
         val until = d.start + CatchupStore.WINDOW_MS
         dState.text = when {
             r.airing -> "En emisión · OK para verlo desde el principio"
@@ -443,6 +462,13 @@ class U7dGuideView(
         if ((k == KeyEvent.KEYCODE_INFO || k == KeyEvent.KEYCODE_PROG_GREEN) && f is Row) { if (down) enterButtons(); return true }
         val inPills = f is Ui.Pill && f in dayPills
         val inRow = f is Row
+        if (f != null && f === chBoxRef) {
+            when (k) {
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> { if (down) onChannel?.invoke(if (k == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1); return true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> { if (down) dayPills.getOrNull(dayIdx)?.requestFocus(); return true }
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> return true
+            }
+        }
         when (k) {
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
                 if (down && (inPills || inRow || f == null)) stepDay(if (k == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1, fromList = inRow)
@@ -450,7 +476,7 @@ class U7dGuideView(
             }
             KeyEvent.KEYCODE_DPAD_DOWN -> if (inPills || f == null) { if (down) { if (rows.isNotEmpty()) focusList() }; return true }
             KeyEvent.KEYCODE_DPAD_UP -> {
-                if (inPills) return true
+                if (inPills) { if (down && onChannel != null) chBoxRef?.requestFocus(); return true }
                 if (inRow && rows.firstOrNull() === f) { if (down) dayPills[dayIdx].requestFocus(); return true }
             }
         }

@@ -118,13 +118,14 @@ class SettingsView(c: Context, private val onLogin: () -> Unit, private val onCa
         val f = ChannelStore.file(c)
         val listDay = if (f.exists()) dayLabel(f.lastModified()) else "sin lista"
         action(colR, "channels", "Canales", chs.size.toString() + " canales · " + ott + " por OTT · " + (if (listDay == "hoy") "lista de hoy" else "lista " + listDay), null) { }
-        // fuera del Figma (lo que no cabe en las dos columnas de 3.7): tecla y permisos del sistema, con la misma maqueta
+        // Fuera del Figma 3.7: la tecla de OrangeZap (hay que poder cambiarla) y, solo si hacen falta, los permisos del sistema
+        // o la reactivación del PiP del KAON. Con los permisos concedidos el grupo tiene una sola fila.
         group(colR, "Avanzado")
         action(colR, "key", "Tecla de OrangeZap", friendlyKey(Prefs.triggerKey(c)).let { if (Prefs.triggerKey(c) == KeyEvent.KEYCODE_PROG_YELLOW) it else it + " (la amarilla también vale)" }, "Cambiar") { onCaptureKey() }
         val acs = ZapAccessibilityService.enabledInSettings(c); val ovl = OverlayController.canDraw(c)
         if (Deco.isKaon && Prefs.pipBlockedKaon(c))
             action(colR, "pipkaon", "PiP en este decodificador", "Bloqueado por falta de 2.º decodificador · OK lo reactiva", "Reactivar") { Prefs.setPipBlockedKaon(c, false); render() }
-        else action(colR, "perms", "Permisos del sistema", if (acs && ovl) "Accesibilidad y superposición concedidas" else "Falta " + listOfNotNull(if (!acs) "accesibilidad" else null, if (!ovl) "superposición" else null).joinToString(" y "), if (acs && ovl) null else "Abrir") { onPermissions() }
+        else if (!(acs && ovl)) action(colR, "perms", "Permisos del sistema", if (acs && ovl) "Accesibilidad y superposición concedidas" else "Falta " + listOfNotNull(if (!acs) "accesibilidad" else null, if (!ovl) "superposición" else null).joinToString(" y "), if (acs && ovl) null else "Abrir") { onPermissions() }
 
         val target = rowsByKey[focusKey] ?: rowsByKey.values.first()
         target.isFocusableInTouchMode = isInTouchMode
