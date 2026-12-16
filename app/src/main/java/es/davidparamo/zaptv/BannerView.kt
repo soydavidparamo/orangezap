@@ -131,7 +131,7 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
     private val synBox = LinearLayout(a)
     private val buttons = LinearLayout(a)
     // 0.8.11 (David): sin degradado; los botones se cortan sin más en el borde de la fila
-    private val btnScroll = android.widget.HorizontalScrollView(a)
+    private val btnScroll = object : android.widget.HorizontalScrollView(a) { override fun getLeftFadingEdgeStrength() = 0f } // 0.9.3.2: fundido solo a la derecha
     private val hintRow = KeyHint.row(a, 36f, "▲ ▼" to "Canal", "◀ ▶" to "Acciones", "OK" to "Elegir", "Atrás" to "Cerrar")
     /** 0.9.3 (Figma I · 1.4, 286-910): pistas con la sinopsis completa abierta. */
     private val hintRowSyn = KeyHint.row(a, 36f, "▲ ▼" to "Canal", "◀ ▶" to "Acciones", "INFO" to "Sinopsis breve", "Atrás" to "Cerrar")
@@ -229,7 +229,15 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
         headRow.addView(image, LinearLayout.LayoutParams(a.dp(120), a.dp(68)))
         headRow.addView(LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
-            addView(head); addView(title, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = V092.px(a, 6f) }) // Figma: hueco 6 px
+            addView(LinearLayout(a).apply { // 0.9.3.2 (Figma 256-344): pistas en la primera línea, a la derecha del canal
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                addView(head, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                addView(FrameLayout(a).apply {
+                    addView(hintRow, FrameLayout.LayoutParams(-2, -1, Gravity.END))
+                    hintRowSyn.visibility = GONE
+                    addView(hintRowSyn, FrameLayout.LayoutParams(-2, -1, Gravity.END))
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, V092.px(a, 37f)))
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)); addView(title, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = V092.px(a, 6f) }) // Figma: hueco 6 px
             addView(descLine, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = V092.px(a, 6f) })
             addView(synFullBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V092.px(a, 116f)).apply { topMargin = V092.px(a, 6f) })
             addView(timeRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = V092.px(a, 6f) })
@@ -287,23 +295,16 @@ class BannerView(private val a: Context, private val actions: BannerActions? = n
         // 0.8.9b (foto de David): el último botón sigue asomando cortado con fundido en el borde derecho (indica que hay
         // más); lo que se corregía es el recorte VERTICAL: 16 dp de aire arriba y abajo (el HorizontalScrollView recorta siempre a sus límites) dentro de la fila para la escala,
         // la sombra y la marca "ES" del botón enfocado; los márgenes negativos mantienen la fila en su sitio
-        btnScroll.isHorizontalFadingEdgeEnabled = false // 0.8.11: sin fundido
+        btnScroll.isHorizontalFadingEdgeEnabled = true; btnScroll.setFadingEdgeLength(V092.px(a, 160f)) // 0.9.3.2: fundido de 160 px a transparente (sin franja opaca sobre el vídeo)
         buttons.setPadding(a.dp(6), V092.px(a, 32f), a.dp(24), V092.px(a, 32f)) /* 0.9.3.1: 32 px de aire (como la 0.9.2.1) para la escala, la sombra y la marca del foco; el HorizontalScrollView recorta a sus límites */; buttons.clipChildren = false; buttons.clipToPadding = false
         btnScroll.isFocusable = false; btnScroll.descendantFocusability = FOCUS_AFTER_DESCENDANTS
         btnScroll.addView(buttons, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         // 0.9.2.1 (Figma 256-344): «Acciones (scroll horizontal con peek)» con fundido de 160 px a la derecha
-        val actionsFrame = FrameLayout(a).apply { clipChildren = false; clipToPadding = false }
+        val actionsFrame = FrameLayout(a).apply { clipChildren = true; clipToPadding = false } // 0.9.3.2: recorta la fila a sus límites (con relleno 0 el HorizontalScrollView no se recorta solo): nada se pinta sobre la columna de canales
 // 0.9.3: marco de 72 px (botones de 64 px a 4 px del borde); antes el fundido MATCH_PARENT estiraba el marco a todo el alto
         actionsFrame.addView(btnScroll, LayoutParams(LayoutParams.MATCH_PARENT, V092.px(a, 128f), Gravity.CENTER_VERTICAL)) // 0.9.3.1: 64 + 2×32 px, centrado en la fila de 72 px (sobresale 28 px sin recorte): los botones siguen en y 836
-        actionsFrame.addView(View(a).apply { background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0x000B0C12, 0xFF0B0C12.toInt())) },
-            LayoutParams(V092.px(a, 160f), V092.px(a, 72f), Gravity.END))
         box.addView(actionsFrame, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V092.px(a, 72f)).apply { topMargin = V092.px(a, 22f); leftMargin = -a.dp(6) })
         // «Pistas (1.ª vez por sesión, M11)»: ▲ ▼ Canal · ◀ ▶ Acciones · OK Elegir · Atrás Cerrar (hueco 36 px)
-        box.addView(FrameLayout(a).apply {
-            addView(hintRow, FrameLayout.LayoutParams(-2, -1))
-            hintRowSyn.visibility = GONE
-            addView(hintRowSyn, FrameLayout.LayoutParams(-2, -1))
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, V092.px(a, 100f)).apply { topMargin = V092.px(a, 22f) })
         val rowAll = LinearLayout(a).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM; clipChildren = false; clipToPadding = false
             addView(col, LinearLayout.LayoutParams(V092.px(a, 218f), LinearLayout.LayoutParams.WRAP_CONTENT))

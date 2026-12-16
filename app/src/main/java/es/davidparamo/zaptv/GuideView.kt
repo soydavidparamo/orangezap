@@ -180,7 +180,7 @@ class GuideView(
             guiaLbl.setTextColor(if (f) 0xFF3A3D4A.toInt() else Ui.TEXT_DIM); chHint.setTextColor(if (f) 0xFF3A3D4A.toInt() else Ui.TEXT_DIM)
             if (f) showHints(2) else showHints(if (sel?.kind == Kind.PAST && sel?.ok == true) 1 else 0)
         }
-        chHint.text = "◀ ▶ cambiar de canal" // 0.9.2.1: Figma 3.2
+        chHint.text = "CH + / −  Cambiar de canal" // 0.9.3.2: Figma 261-742
         val head = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; clipChildren = false
             // 0.9.3 (Figma 3.3/3.4): la cabecera de canal se ajusta a su contenido (612/574 px), en x = 96

@@ -27,7 +27,9 @@ class FocusFicha(c: Context, private val actions: BannerActions?, private val on
     private val img = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0x22FFFFFF) }
     // 0.9.3 (Figma 3.1 / 1.1): título Bold 40 en una línea (ticker si no cabe), horario 28 px blanco 80 % con línea 120 %
     private val title = V092.t(c, "", 40f, V092.TEXT, true).apply { maxLines = 1 }
-    private val time = V092.t(c, "", 28f, V092.W80, true, 1.2f)
+    private val time = V092.t(c, "", 28f, V092.W80, true, 1.2f).apply { maxLines = 1; setHorizontallyScrolling(true) }
+    /** 0.9.3.2 (David «falta los min»): con 420 px (Inicio) la línea partía y «· Quedan N min» caía a una 2.ª línea oculta. */
+    private val timePx0 = time.textSize
     private val desc = Ui.text(c, "", 12f, Ui.TEXT_SOFT).apply { maxLines = 3; ellipsize = android.text.TextUtils.TruncateAt.END; visibility = GONE; setLineSpacing(0f, 1.1f) }
     private val bar = Ui.Progress(c, 3)
     private val bFav = Ui.Pill(c, "", R.drawable.ic_star_outline)
@@ -128,6 +130,8 @@ class FocusFicha(c: Context, private val actions: BannerActions?, private val on
             }
             sb
         } ?: "Guía no disponible"
+        time.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, timePx0)
+        run { val avail = widthPx().toFloat(); val w = time.paint.measureText(time.text.toString()); if (w > avail) time.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, timePx0 * avail / w * 0.97f) }
         bar.visibility = if (p != null) VISIBLE else INVISIBLE
         bar.set(Ui.progressOf(p), animate = animate, delayMs = 90)
         setFav(ChannelStore.isFavorite(context, channel.id))

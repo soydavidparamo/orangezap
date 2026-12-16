@@ -199,7 +199,7 @@ class U7dGuideView(
         logo.load()
         val u7dLbl = V092.t(c, "Últimos 7 días", 26f, V092.DIM, true)
         val u7dName = V092.t(c, (channel.lcn?.let { "$it · " } ?: "") + channel.name, 48f, Ui.TEXT, true)
-        val u7dHint = V092.t(c, "◀ ▶ cambiar de canal", 24f, V092.DIM, true)
+        val u7dHint = V092.t(c, "CH + / −  Cambiar de canal", 24f, V092.DIM, true)
         val chBox = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             background = Ui.rounded(0x00000000, c.dpf(14f))

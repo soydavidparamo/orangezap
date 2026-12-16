@@ -34,14 +34,15 @@ class Curtain(c: Context) : FrameLayout(c) {
     private val chLine = V092.t(c, "", 28f, V092.ACCENT, true).apply { gravity = Gravity.CENTER }
     private val progLine = V092.t(c, "", 44f, V092.TEXT, true).apply { gravity = Gravity.CENTER; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
     private val timeLine = V092.t(c, "", 28f, V092.W80, true, 1.2f).apply { gravity = Gravity.CENTER }
+    private val chLogo = ImageView(c).apply { scaleType = ImageView.ScaleType.FIT_CENTER; setPadding(V092.px(c, 16f), V092.px(c, 8f), V092.px(c, 16f), V092.px(c, 8f)) }
+    private val chLoader = LoadingBar(c, V092.px(c, 280f), V092.px(c, 88f), V092.px(c, 4f), V092.px(c, 28f))
     private val chCol = android.widget.LinearLayout(c).apply {
         orientation = android.widget.LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; visibility = GONE
-        addView(android.widget.LinearLayout(c).apply {
-            orientation = android.widget.LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            addView(View(c).apply { background = c.getDrawable(R.drawable.ic_orangezap_mark) }, android.widget.LinearLayout.LayoutParams(V092.px(c, 60f), V092.px(c, 60f)))
-            addView(V092.t(c, "OrangeZap", 50f, V092.TEXT, true), android.widget.LinearLayout.LayoutParams(-2, -2).apply { leftMargin = V092.px(c, 27f) })
-        }, android.widget.LinearLayout.LayoutParams(-2, V092.px(c, 60f)))
-        addView(chLine, android.widget.LinearLayout.LayoutParams(-2, -2).apply { topMargin = V092.px(c, 20f + 24f + 20f) })
+        // 0.9.3.2 (Figma 297-2017): logo del canal (FIT, márgenes 16/8, 263×160) en lugar de la marca OrangeZap
+        addView(chLogo, android.widget.LinearLayout.LayoutParams(V092.px(c, 263f), V092.px(c, 160f)))
+        addView(chLine, android.widget.LinearLayout.LayoutParams(-2, -2).apply { topMargin = V092.px(c, 20f) })
+        // cargador: pista 280×4, barrido 88×4 (1,1 s) y «Cargando…»
+        addView(chLoader, android.widget.LinearLayout.LayoutParams(-2, -2).apply { topMargin = V092.px(c, 18f) })
         addView(progLine, android.widget.LinearLayout.LayoutParams(-2, -2).apply { topMargin = V092.px(c, 20f) })
         addView(timeLine, android.widget.LinearLayout.LayoutParams(-2, -2).apply { topMargin = V092.px(c, 20f) })
     }
@@ -59,7 +60,7 @@ class Curtain(c: Context) : FrameLayout(c) {
         addView(mark, LayoutParams(c.dp(72), c.dp(72), Gravity.CENTER))
         addView(logo, LayoutParams(c.dp(200), c.dp(96), Gravity.CENTER))
         addView(name, LayoutParams(c.dp(420), LayoutParams.WRAP_CONTENT, Gravity.CENTER))
-        addView(chCol, LayoutParams(V092.px(c, 1000f), LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply { topMargin = V092.px(c, 380f) })
+        addView(chCol, LayoutParams(V092.px(c, 1000f), LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply { topMargin = V092.px(c, 332f) })
         addView(loaderBox, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply { topMargin = c.dp(120) })
     }
 
@@ -90,13 +91,16 @@ class Curtain(c: Context) : FrameLayout(c) {
         timeLine.text = p?.let { Ui.hm(it.startMs) + " – " + Ui.hm(it.endMs) } ?: ""
         timeLine.visibility = if (p == null) GONE else VISIBLE
         name.visibility = GONE; logo.visibility = GONE
-        if (t > 0) crossIn(chCol)
-        if (!wasVisible || loaderBox.visibility != VISIBLE) {
-            loaderBox.visibility = INVISIBLE; loaderBox.stop()
-            postDelayed(showLoader, 600)
+        chLogo.setImageDrawable(null); chLogo.visibility = if (ch.logo.isNullOrBlank()) GONE else VISIBLE
+        if (!ch.logo.isNullOrBlank()) ImageCache.get(context, ChannelStore.resolveImage(context, ch.logo), Ui.LOGO_PX) { b ->
+            if (t == token && b != null) chLogo.setImageBitmap(b) else if (t == token) chLogo.visibility = GONE
         }
+        if (t > 0) crossIn(chCol)
+        // 0.9.3.2: el cargador va en la columna, bajo el canal (Figma 297-2017); el central queda para arranque y avisos
+        loaderBox.visibility = INVISIBLE; loaderBox.stop()
         track.visibility = VISIBLE
         label.text = "Cargando…"
+        chLoader.visibility = VISIBLE; chLoader.track.visibility = VISIBLE; chLoader.label.text = "Cargando…"; chLoader.start()
     }
 
     private fun crossIn(v: View) {
@@ -123,7 +127,7 @@ class Curtain(c: Context) : FrameLayout(c) {
             animate().cancel(); visibility = VISIBLE; alpha = from
             animate().alpha(1f).setStartDelay(0).setDuration(140).start()
         }
-        loaderBox.stop()
+        loaderBox.stop(); chLoader.stop(); chLoader.visibility = INVISIBLE
         track.visibility = INVISIBLE
         loaderBox.visibility = VISIBLE; loaderBox.alpha = 1f
         if (label.text.toString() != msg) {
@@ -141,11 +145,11 @@ class Curtain(c: Context) : FrameLayout(c) {
         removeCallbacks(showLoader)
         animate().cancel()
         animate().alpha(0f).setStartDelay(0).setDuration(180).setInterpolator(Ui.FOSI).withEndAction {
-            visibility = GONE; loaderBox.stop(); track.visibility = VISIBLE; label.text = "Cargando…"
+            visibility = GONE; loaderBox.stop(); chLoader.stop(); track.visibility = VISIBLE; label.text = "Cargando…"
         }.start()
     }
 
-    override fun onDetachedFromWindow() { loaderBox.stop(); super.onDetachedFromWindow() }
+    override fun onDetachedFromWindow() { loaderBox.stop(); chLoader.stop(); super.onDetachedFromWindow() }
 }
 
 /**
@@ -153,12 +157,10 @@ class Curtain(c: Context) : FrameLayout(c) {
  * "Cargando…" (Inter Bold 11 sp, blanco 70 %) 12 dp debajo. La usan la cortina del directo y el reproductor VOD
  * (Figma 54-1019). Un único ValueAnimator reutilizado que mueve translationX (sin asignaciones por fotograma).
  */
-class LoadingBar(c: Context) : LinearLayout(c) {
+class LoadingBar(c: Context, private val trackW: Int = c.dp(140), private val segW: Int = c.dp(44), barH: Int = c.dp(2), labelGap: Int = c.dp(12)) : LinearLayout(c) {
     val track = FrameLayout(c)
     private val seg = View(c)
     val label = Ui.text(c, "Cargando…", 11f, 0xB3FFFFFF.toInt(), true).apply { gravity = Gravity.CENTER }
-    private val trackW = c.dp(140)
-    private val segW = c.dp(44)
     private val sweep = ValueAnimator.ofFloat(0f, 1f).apply {
         duration = 1100; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator()
         addUpdateListener { seg.translationX = -segW + it.animatedFraction * (trackW + segW) }
@@ -171,8 +173,8 @@ class LoadingBar(c: Context) : LinearLayout(c) {
         seg.background = Ui.rounded(Color.WHITE, Ui.PILL)
         track.addView(seg, FrameLayout.LayoutParams(segW, FrameLayout.LayoutParams.MATCH_PARENT))
         Ui.clipRound(track, 1f)
-        addView(track, LayoutParams(trackW, c.dp(2)))
-        addView(label, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(12) })
+        addView(track, LayoutParams(trackW, barH))
+        addView(label, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { topMargin = labelGap })
     }
 
     fun start() { if (!sweep.isStarted) sweep.start() }

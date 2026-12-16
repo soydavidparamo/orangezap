@@ -190,18 +190,23 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
                 Log.w(PIP_TAG, "principal ${ch.id} sin imagen con PiP ${pipChannel?.id}: cierro el PiP y libero su decodificador")
                 stopPip(animated = false); hint.show("PiP cerrado para recuperar ${ch.name}", 3000)
             }
-            if (tvStallRetries < 1) {
+            // 0.9.3.2 (HDR «se quedan con el Cargando»): si el input no ha dicho nada desde el tune (StbTvInputSession
+            // «channel not found») o el canal ya falló en IPTV, no se repite el tune: OTT directo si hay cuenta
+            val miss = !tvCbSeen || Prefs.iptvMiss(this, ch.id)
+            if (tvStallRetries < 1 && !(miss && canPlayOtt())) {
                 tvStallRetries++
                 Log.w("ZapTV", "IPTV ${ch.id} ${ch.name}: sin imagen ${TV_STALL_MS} ms; re-tune")
                 retune(ch); armTvStall()
             } else if (canPlayOtt()) {
-                Log.w("ZapTV", "IPTV ${ch.id} ${ch.name}: sigue sin imagen; paso a OTT")
+                Log.w("ZapTV", "IPTV ${ch.id} ${ch.name}: sin imagen (callback=$tvCbSeen); paso a OTT")
+                Prefs.setIptvMiss(this, ch.id, true)
                 casOtt = true; ottRetries = 1; playOtt(ch)
             } else curtain.message("No llega imagen de ${ch.name}") // 0.9.2 (#11)
         }
     }
     private var tvVideoNow = false
-    private fun armTvStall() { ui.removeCallbacks(tvStall); ui.postDelayed(tvStall, TV_STALL_MS) }
+    private var tvCbSeen = false
+    private fun armTvStall(ms: Long = TV_STALL_MS) { ui.removeCallbacks(tvStall); ui.postDelayed(tvStall, ms) }
 
     private val watchdog = Runnable {
         if (!videoOk && !denied) channels.getOrNull(idx)?.let { delegateToOrange(it, "sin vídeo en 10 s") }
@@ -446,13 +451,14 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         override fun onVideoAvailable(inputId: String) {
             Log.i("ZapTV", "tv.onVideoAvailable")
             videoOk = true; denied = false; ui.removeCallbacks(watchdog); status.videoReady(); failedOnce = false
-            tvVideoNow = true; ui.removeCallbacks(tvStall)
+            tvVideoNow = true; ui.removeCallbacks(tvStall); tvCbSeen = true
+            if (!ottMode) channels.getOrNull(idx)?.let { Prefs.setIptvMiss(this@PlayerActivity, it.id, false) }
             firstFrame()
             applyPendingRestart()
         }
         override fun onVideoUnavailable(inputId: String, reason: Int) {
             Log.i("ZapTV", "tv.onVideoUnavailable reason=$reason")
-            tvVideoNow = false
+            tvVideoNow = false; tvCbSeen = true
             if (ottMode) return
             if (pipMainLost("IPTV reason=" + reason)) return
             if (reason == TvInputManager.VIDEO_UNAVAILABLE_REASON_TUNING || reason == TvInputManager.VIDEO_UNAVAILABLE_REASON_BUFFERING) armTvStall()
@@ -591,7 +597,8 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
             return
         }
         leaveOtt()
-        tvVideoNow = false; tvStallRetries = 0; armTvStall()
+        tvVideoNow = false; tvStallRetries = 0; tvCbSeen = false
+        armTvStall(if (Prefs.iptvMiss(this, ch.id) && canPlayOtt()) TV_MISS_MS else TV_STALL_MS)
         if (ch.source == null) ui.postDelayed(watchdog, 10_000)
         Prefs.setCurrent(this, ch.id); Prefs.pushRecent(this, ch.id)
         try { tv.setCaptionEnabled(false) } catch (_: Exception) {} // 0.8.22: subtítulos desactivados por defecto
@@ -2291,6 +2298,7 @@ class PlayerActivity : Activity(), OttPlayer.Listener {
         private const val ZAP_QUIET_MS = 4_000L
         private const val TOP_TAG = "ZapTV-TOP"
         private const val TV_STALL_MS = 9_000L
+        private const val TV_MISS_MS = 4_000L
         private val CORNERS = arrayOf("Arriba izquierda", "Arriba derecha", "Abajo izquierda", "Abajo derecha")
         private val MEDIA = setOf(
             KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,

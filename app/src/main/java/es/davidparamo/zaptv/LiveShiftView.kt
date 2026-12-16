@@ -69,6 +69,9 @@ class LiveShiftView(c: Context, private val vod: Boolean = false) : FrameLayout(
 
     init {
         visibility = GONE; clipChildren = false; clipToPadding = false
+        // 0.9.3.2 (David, Figma 286-1065): el mismo velo inferior que banner, Inicio y miniguía
+        background = DitherGradient(intArrayOf(Color.TRANSPARENT, 0xCC000000.toInt(), 0xF0000000.toInt()))
+        setPadding(0, px(160f), 0, 0)
         // degradado inferior para legibilidad sobre vídeo (el Figma usa un vídeo de marcador de posición)
         // Figma 2.1: sin degradado propio (el bloque va directamente sobre el vídeo)
         col.orientation = LinearLayout.VERTICAL; col.clipChildren = false; col.clipToPadding = false

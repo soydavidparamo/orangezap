@@ -535,6 +535,7 @@ class FigmaScreensTest {
     @Test fun i_banner_sinopsis_claro() { brightStage = true; i_banner_sinopsis() }
     private var bannerFocus = 1
     @Test fun b1_banner_favorito() { bannerFocus = 0; b1_banner() }
+    @Test fun b1_banner_scroll_last() { bannerFocus = 7; b1_banner() }
 
     @Test fun a_tarjetas() {
         val root = stage()

@@ -74,6 +74,11 @@ object Prefs {
     }
 
     /** Última actualización automática del EPG público (ms). */
+    /** 0.9.3.2: canales IP que el input IPTV no encuentra (M LALIGA HDR…): la próxima vez se pasa antes a OTT. */
+    fun iptvMiss(c: Context, id: String) = sp(c).getStringSet("iptvMiss", emptySet())!!.contains(id)
+    fun setIptvMiss(c: Context, id: String, v: Boolean) {
+        val s = HashSet(sp(c).getStringSet("iptvMiss", emptySet())!!); if (if (v) s.add(id) else s.remove(id)) sp(c).edit().putStringSet("iptvMiss", s).apply()
+    }
     fun epgRefreshedAt(c: Context) = sp(c).getLong("epgRefreshedAt", 0L)
     fun setEpgRefreshedAt(c: Context, v: Long) = sp(c).edit().putLong("epgRefreshedAt", v).apply()
 
