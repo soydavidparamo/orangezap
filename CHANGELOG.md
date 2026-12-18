@@ -1,5 +1,30 @@
 # OrangeZap · CHANGELOG
 
+## 0.9.3.2 (versionCode 51) — 16 dic 2026 · branch v092 (commit original b6369f8)
+Correcciones de lo que David vio en el Infinity con la 0.9.3.1 y de los cambios que dejó apuntados en Figma. Revisada solo en capturas de prueba (Paparazzi), no en el televisor.
+- **Estrella sobre la tarjeta:** al desplazarse a la derecha en la fila de acciones del banner, la estrella (y otros iconos) se pintaba encima de la tarjeta del canal. La fila ahora se recorta en su marco (`actionsFrame.clipChildren`).
+- **Franja oscura del borde derecho:** se quita el fundido opaco (#0B0C12); los botones se desvanecen con un fundido de 160 px hacia transparente, solo a la derecha.
+- **Pistas de teclas del banner** en la línea del nombre del canal, a la derecha de «N · Canal» (Figma 256-344).
+- **Cortina de cambio de canal (Figma 297-2017):** logo del canal (263×160) en lugar de la marca OrangeZap, y debajo el cargador (pista 280×4, barrido 88×4) con «Cargando…».
+- **Minutos en Inicio (Figma 259-647):** «Quedan N min» caía a una segunda línea oculta; ahora va en la misma línea que el horario, reduciendo el tamaño si no cabe.
+- **Guía y Últimos 7 días (Figma 261-742):** la pista pasa a «CH + / −  Cambiar de canal».
+- **Barra de retroceso (Figma 286-1065):** velo `DitherGradient` en `LiveShiftView`.
+- **Canales HDR en «Cargando»:** en M LALIGA HDR (111) y M LALIGA 2 HDR (122) el sintonizador IPTV responde «channel not found», no llega imagen y la cortina se queda en «Cargando…» porque solo se quita con el primer fotograma. Ahora, si el IPTV no da imagen y el sintonizador no responde en 9 s, se pasa a OTT sin reintentar el IPTV; si el canal ya falló antes, se intenta OTT a los 4 s (`Prefs iptvMiss`, se olvida si vuelve imagen IPTV). Sin comprobar en el deco si los HDR llegan a verse por OTT.
+- **Instalación:** instalada en el Infinity el 16 dic 2026. El KAON respondía «unauthorized» por adb (faltaba aceptar la depuración USB en su pantalla), así que allí no se instaló.
+
+### Pendiente conocido
+- La sinopsis del banner termina en puntos suspensivos en las capturas de la 0.9.3.2.
+- Iconos de calificación por edad (B45): todavía no implementados. David pidió usar los iconos originales (versión de Wikimedia del 1 abr 2017: TP, 7, 12, 16 y 18), primero en Figma y después en la app.
+
+## 0.9.3.1 — 15 dic 2026 · branch v092
+Dos commits del 15 dic 2026, con el versionName sin cambiar en el código (seguía en 0.9.3, versionCode 49); el APK instalado figuraba como vc50. Instalada en el Infinity para que David informara de fallos.
+- Velo `DitherGradient` de Inicio y miniguía restaurado (como en 0.9.2.1).
+- Degradado del banner restaurado con los colores de la 0.9.2 vc45 (`DitherGradient` transparente → 0xCC000000 → 0xF0000000), también en el banner con sinopsis (I 1.4).
+- Aire de 32 px en la fila de acciones del banner; píldora sin icono centrada al enfocar con etiqueta.
+- Capturas Paparazzi sobre directo claro.
+- David informó después de que la estrella se montaba sobre la tarjeta al desplazarse a la derecha y de que el degradado seguía sin estar bien (corregido en 0.9.3.2).
+
+
 ## 0.9.3 (versionCode 49) — 15 dic 2026 · branch v092 · SIN instalar
 versionName 0.9.2.1 → 0.9.3; versionCode 48 → 49. Interfaz de la página Figma «Propuesta 0.9.2» (secciones A–V y 0b) con las medidas de los nodos (1 px Figma = 0,5 dp). Renders Paparazzi comparados pantalla por pantalla en /workspace/orangezap-notes/0.9.3-compare/.
 - **Arranque (B46, opción a):** puerta de accesibilidad: OrangeZap solo arranca/se ofrece con el servicio de accesibilidad activo; sin él, aviso que lleva a activarlo.
@@ -109,3 +134,108 @@ IPTV-first con OTT de respaldo, OTT KAON solo en camino OTT, detección multidec
 
 ### Pendiente (0.9.3)
 Botón «Reintentar» en VOD, cabecera única y pista persistente del PiP (M8), botón «Ir al directo» y marca de directo en la pista, componente HintKey, aro único de pulsación larga (M9), cola de avisos unificada, revisión de zona segura de todos los paneles con medidas en el deco.
+
+## 0.9.1.2 (versionCode 44) — 12 dic 2026 · branch v091
+- B36: sin pastilla «Cargando…» mientras la cortina tapa ni 4 s tras sintonizar; registro `ZapTV-TOP` de lo visible arriba tras cada zapping.
+- PiP KAON: sin bloqueo global; 1 reintento a 1,5 s tras `PIP_NO_DECODER`; par principal|PiP recordado en sesión; si el principal IPTV se queda sin imagen con PiP, se cierra el PiP y se resintoniza.
+- Grabar solo con cuenta ZapTV (B35): aviso «Para grabar, inicia sesión de Orange TV en Ajustes de ZapTV» sin cuenta.
+
+## 0.9.1.1 (versionCode 43) — 12 dic 2026 · branch v091
+- Grabar con la sesión del deco en KAON (B35).
+- PiP KAON: mensaje claro tras `PIP_NO_DECODER` y opción en Ajustes para reactivar el PiP.
+
+## 0.9.1 (versionCode 41 y 42) — 12 dic 2026 · branch v091
+Compatibilidad con el KAON, usando la validación del propio deco para los canales OTT.
+- Prototipo OTT en KAON vía `OrangeCheckService` (sesión del deco): AIDL `IAndroidTVA` y `KaonOrangeCheck`; `Deco.isKaon` decide el camino; el Infinity sigue con la cuenta ZapTV.
+- En KAON, OTT en directo sin cuenta ZapTV; también en el paso de IPTV a OTT cuando el IPTV se atasca.
+- En KAON, TvInput Quber HW1 (IPTV) además del Sagemcom.
+- `OttPlayer` no registra terminal propio cuando es KAON.
+- vc42: en KAON la sesión del deco es la identidad Orange (B32/B33/B34): canales HLS externos, diferido, «Desde el principio», Últimos 7 días y PiP sin exigir cuenta ZapTV.
+
+## 0.9.0.4 — 12 dic 2026 · branch v0901
+- B31: el ticker dibuja la línea completa en vez del texto recortado al ancho de la vista; desde 0.8.26 el texto largo se desplazaba ya cortado.
+
+## 0.9.0.3 — 12 dic 2026 · branch v0901
+- Banner de canal con vista previa de la sinopsis en una línea (Figma 49:465 / 250:766); si no cabe, ticker. Horario y «A continuación» en la columna de textos.
+
+## 0.9.0.2 — 5 dic 2026
+- Cuatro canales nuevos de Orange (BBC Food 77, Escapa TV 80, Stingray Naturescape 86, Stingray DJAZZ 176) y los canales que Orange desplazó para dejarles sitio (Love Wine 79, MTV España 81, DKISS 82, Vivir con gatos 83, Vivir con perros 84, Inglés total 85). No se quita ningún canal.
+
+## 0.9.0.1 — 2 dic 2026
+- PiP con ciclo de vida único; nunca arranca solo ni durante un zapping; el decodificador del PiP se libera antes de sintonizar el principal; si el principal se queda sin imagen se cierra el PiP y se recupera; fallo de decodificador del PiP cerrado sin reintentos. `tests/auto.sh` reescrito.
+
+## 0.9.0 — 2 dic 2026 · branch master
+- B28: PiP reescrito como un componente según Figma 49:374 (borde exterior, radios, sombra, paneles recortados).
+- B30: velo del destacado bajo las filas. TickerText sin doble relleno superior.
+
+## 0.8.26 — 1 dic 2026
+- B24/B27: ticker sin capa hardware. B22: velo VOD hasta el fotograma y OSD. B23: hueco de Recientes por ancho fijo. B25: paneles del PiP detrás con relleno. B26: filas VOD bajo el destacado. B8: OK largo del PiP.
+
+## Versiones anteriores a la 0.8.26
+
+## 0.8.25 — 1 dic 2026
+- B13/B18: cargador VOD según estado. B11/B16/B17/B19: filas recortadas y velo hasta el borde. B14/B15/B20: PiP 90 px y Atrás largo. B21/B12: ticker y hueco de Recientes.
+
+## 0.8.24 — 1 dic 2026
+- B6: fila de canales sin tarjeta cortada a la izquierda. B10: «En curso» sin títulos retirados.
+
+## 0.8.23 — 1 dic 2026
+- PiP con la animación del Figma (140:1299 → 54:1043 → 54:1033 → 140:1283) en tallas M y S (S = ×0,7); sin parpadeo VOD; progreso en pausa; OK largo 400 ms; caché por descargas; pestañas del Figma 49:402 con iconos y Guía.
+
+## 0.8.22 — 26 nov 2026
+- Reproductor VOD estilo U7D (carga, controles con la barra de pausa en modo VOD, reanudación desde donde se dejó); fila «En curso» al principio de cada sección; aviso si la película no está contratada.
+- Subtítulos apagados por defecto (OTT e IPTV).
+- PiP: OK largo cambia la talla.
+
+## 0.8.21 — 24 nov 2026
+- VOD sin túnel primero (evita BERR); OSD tras reintento.
+
+## 0.8.20 — 24 nov 2026
+- VOD: reintento sin túnel si falla el decodificador; nombres de las filas de series.
+
+## 0.8.19 — 24 nov 2026
+- VOD sin ticket: pedido bajo suscripción si el SVOD está contratado; imágenes de episodios; foco a episodios; error legible sin ids.
+
+## 0.8.18 — 24 nov 2026
+- VOD tipo Netflix (Cine/Series/Deportes); Atrás hasta inicio; canal de arranque; liberar decodificadores.
+
+## 0.8.17 — 24 nov 2026
+- Pastilla fija en x=874/y=800 del Figma 28-933; cambio de velocidad continuo; hora del barrido monótona.
+
+## 0.8.16 — 24 nov 2026
+- Sonda VOD de solo lectura (GetUnifiedList) con la sesión propia.
+
+## 0.8.15 — 24 nov 2026
+- Barrido en directo con reloj monótono; teclas durante la carga; startover directo; pastilla de pausa solo icono; subtítulos sobre la pastilla.
+
+## 0.8.14 — 24 nov 2026
+- Diferido en directo con marco Figma 28-933 + pastilla 28-1002.
+- Numeración propia: La Séptima 7, Telemadrid 8, LaOtra 9, Déjate 10.
+
+## 0.8.13 — 24 nov 2026
+- Diferido en directo solo con la pastilla Figma 28-1002 (x2 / hora de reloj), sin barra.
+
+## 0.8.12 — 24 nov 2026
+- CacheJanitor, barra de Últimos 7 días en directo en diferido, pestañas en la pantalla principal.
+- La 1 UHD mantiene IPTV tras reason 9 (como Orange); PiP con decodificador software primero.
+
+## Rebrand OrangeZap — 24 nov 2026
+- Nombre visible OrangeZap y logo del Figma 42-445 (icono, banner TV, splash, cortina).
+
+## 0.8.11 — 24 nov 2026
+- Base desde el zip de David.
+
+## Decisiones de David
+
+- **Numeración propia (24 nov 2026):** La Séptima 7, Telemadrid 8, LaOtra 9, Déjate 10 (0.8.14).
+- **Subtítulos apagados por defecto** (26 nov 2026; 0.8.22).
+- **Texto que no cabe** (1 dic 2026): cualquier texto que no quepa —PiP, títulos de películas y series, programas, miniguía y tarjetas— se desplaza en bucle como un ticker, sin puntos suspensivos.
+- **IPTV primero y OTT si no hay IPTV** (12 dic 2026): la app distingue canales IPTV y OTT y carga la versión OTT cuando el canal no está en IPTV, como ya hacía la 0.9.0.4.
+- **Canales nuevos de Orange** (5 dic 2026): añadirlos en las mismas posiciones que en Orange, sin quitar canales (0.9.0.2).
+- **Ramas y APK único** (12 dic 2026): mantener la línea 0.9.0.X separada de la 0.9.1; un único APK que detecte el decodificador.
+- **Arranque (15 dic 2026, B46):** OrangeZap solo se abre cuando Orange ha terminado de verdad sus validaciones, y no se abre si Orange muestra un error, para que David pueda verlo (0.9.3).
+- **PiP (15 dic 2026):** según el nodo 258-717 del Figma; la cabecera y las pistas se ocultan a los 10 s (0.9.3).
+- **Pausa (12 dic 2026):** Atrás = Ir al directo, OK = Reanudar (0.9.2.1 vc48).
+- **Atrás en Inicio (12 dic 2026):** Atrás en el Inicio sale como antes (doble Atrás → Orange TV).
+- **Iconos de edad (B45, 13 dic 2026):** pedidos, pero todavía no implementados.
+- **Repositorio privado (12 dic 2026):** repo privado con documentación de funcionalidades y changelog; el análisis del KAON como documento Markdown; fuera las APKs de Orange y el código descompilado. **13 dic 2026:** la fuente ApercuMovistar no se sube al repo.
