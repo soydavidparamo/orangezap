@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Primer fotograma de ZapTV (ventana de arranque): degradado oscuro y la marca centrada, idéntica a la cortina de
+     carga del reproductor (Curtain) para que el paso sea continuo. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <!-- degradado con tramado (ruido de ±1 nivel) generado igual que DitherGradient: sin franjas en el OLED -->
+        <bitmap android:src="@drawable/bg_dither_strip" android:tileModeX="repeat" android:tileModeY="clamp" android:dither="true" />
+    </item>
+    <!-- 0.8.12: marca OrangeZap (Figma 42-445): cuadrado naranja redondeado con punto blanco -->
+    <item android:gravity="center" android:width="72dp" android:height="72dp" android:drawable="@drawable/ic_orangezap_mark" />
+</layer-list>

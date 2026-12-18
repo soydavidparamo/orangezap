@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "_comment": "Editable. 'id' es el valor que Orange usa en channel_v2.id (se pasa como externalId a VoicePortalActivity). Rellénalo con tools/dump_channels_stetho.py o a mano. Sin 'id' el canal se muestra atenuado y no se puede lanzar.",
+  "channels": [
+    { "id": "", "name": "La 1",       "lcn": 1,  "favorite": true  },
+    { "id": "", "name": "La 2",       "lcn": 2,  "favorite": false },
+    { "id": "", "name": "Antena 3",   "lcn": 3,  "favorite": true  },
+    { "id": "", "name": "Cuatro",     "lcn": 4,  "favorite": false },
+    { "id": "", "name": "Telecinco",  "lcn": 5,  "favorite": true  },
+    { "id": "", "name": "laSexta",    "lcn": 6,  "favorite": true  }
+  ]
+}

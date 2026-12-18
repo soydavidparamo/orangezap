@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Por defecto solo https. Se permite http únicamente hacia dominios de Orange (algunos manifiestos/CDN de directo). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">orange.es</domain>
+    </domain-config>
+</network-security-config>
